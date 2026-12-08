@@ -1,0 +1,7 @@
+driver/build/
+gui/bin/
+gui/obj/
+*.user
+*.suo
+.vs/
+dist/

@@ -1,0 +1,55 @@
+<!-- File: gui/App.xaml -->
+<Application x:Class="FingerSmootherGui.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnExplicitShutdown">
+    <Application.Resources>
+        <ResourceDictionary>
+            <!--
+              1990年代の手作りホームページ / Windows 95 風の見た目。
+              WPF 同梱の Classic テーマ（灰色・立体枠・角丸なし）を全コントロールの土台にする。
+            -->
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/PresentationFramework.Classic;component/themes/Classic.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- Windows 11 のシステム色（#F0F0F0 など）ではなく、Windows 95 の配色で Classic テーマを描かせる -->
+            <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="#C0C0C0" />
+            <SolidColorBrush x:Key="{x:Static SystemColors.ControlLightBrushKey}" Color="#DFDFDF" />
+            <SolidColorBrush x:Key="{x:Static SystemColors.ControlLightLightBrushKey}" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="{x:Static SystemColors.ControlDarkBrushKey}" Color="#808080" />
+            <SolidColorBrush x:Key="{x:Static SystemColors.ControlDarkDarkBrushKey}" Color="#000000" />
+            <SolidColorBrush x:Key="{x:Static SystemColors.ControlTextBrushKey}" Color="#000000" />
+            <SolidColorBrush x:Key="{x:Static SystemColors.GrayTextBrushKey}" Color="#808080" />
+            <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#000080" />
+            <SolidColorBrush x:Key="{x:Static SystemColors.HighlightTextBrushKey}" Color="#FFFFFF" />
+            <!-- 入力欄・ドロップダウン・メニュー・ツールチップ・フォーカスが外れたリストの選択行（VR 内でも選択中が分かるよう紺のまま） -->
+            <SolidColorBrush x:Key="{x:Static SystemColors.WindowBrushKey}" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="{x:Static SystemColors.WindowTextBrushKey}" Color="#000000" />
+            <SolidColorBrush x:Key="{x:Static SystemColors.MenuBrushKey}" Color="#C0C0C0" />
+            <SolidColorBrush x:Key="{x:Static SystemColors.MenuTextBrushKey}" Color="#000000" />
+            <SolidColorBrush x:Key="{x:Static SystemColors.InfoBrushKey}" Color="#FFFFE1" />
+            <SolidColorBrush x:Key="{x:Static SystemColors.InfoTextBrushKey}" Color="#000000" />
+            <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#000080" />
+            <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="#FFFFFF" />
+            <Color x:Key="{x:Static SystemColors.WindowColorKey}">#FFFFFF</Color>
+            <Color x:Key="{x:Static SystemColors.WindowTextColorKey}">#000000</Color>
+            <Color x:Key="{x:Static SystemColors.ControlColorKey}">#C0C0C0</Color>
+            <Color x:Key="{x:Static SystemColors.ControlLightColorKey}">#DFDFDF</Color>
+            <Color x:Key="{x:Static SystemColors.ControlLightLightColorKey}">#FFFFFF</Color>
+            <Color x:Key="{x:Static SystemColors.ControlDarkColorKey}">#808080</Color>
+            <Color x:Key="{x:Static SystemColors.ControlDarkDarkColorKey}">#000000</Color>
+
+            <!-- Fallbacks keep the retro look on Windows without Japanese fonts -->
+            <FontFamily x:Key="RetroFont">MS PGothic, Tahoma, Microsoft Sans Serif</FontFamily>
+            <FontFamily x:Key="RetroTitleFont">Times New Roman, MS PMincho</FontFamily>
+
+            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                <Setter Property="Padding" Value="10,3" />
+                <Setter Property="MinWidth" Value="64" />
+                <Setter Property="Foreground" Value="Black" />
+                <Setter Property="Cursor" Value="Arrow" />
+            </Style>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

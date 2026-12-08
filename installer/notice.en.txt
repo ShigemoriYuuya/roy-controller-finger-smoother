@@ -1,0 +1,14 @@
+﻿Roy Controller Finger Smoother - please read this first
+
+- Everything in this project was created by AI. The author has not read any of the source code.
+- All of the source code is published on GitHub.
+- The author cannot take any responsibility. Install and use it entirely at your own risk.
+- This installer is only an extra. Because its risks are unknown, reading the source code and
+  building it yourself is recommended.
+- Regular updates are not planned, but the author uses this tool every day, so it will be
+  updated when needed.
+
+This is an unofficial tool and is not affiliated with Valve Corporation.
+"Steam", "SteamVR", "Steam Frame" and "Valve" are trademarks of Valve Corporation.
+
+Source code: https://github.com/ShigemoriYuuya/roy-controller-finger-smoother

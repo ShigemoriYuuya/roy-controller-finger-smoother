@@ -1,0 +1,170 @@
+<!-- File: gui/MainWindow.xaml -->
+<Window x:Class="FingerSmootherGui.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Roy Controller Finger Smoother"
+        Width="880" Height="660" MinWidth="760" MinHeight="560"
+        Background="#C0C0C0" Foreground="Black"
+        FontFamily="{StaticResource RetroFont}" FontSize="12"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="Aliased"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        WindowStartupLocation="CenterScreen">
+    <!--
+      Aliased = 90年代風のギザギザ文字。VR のデスクトップオーバーレイ越しにチラついて読みにくい場合は、
+      上の TextRenderingMode を "Grayscale" に変えると改善する。フォントは 12px 未満を使わない（MS PGothic のビットマップが当たるサイズ）。
+    -->
+    <DockPanel Margin="10">
+        <!-- 見出し（<h1> 風） -->
+        <StackPanel DockPanel.Dock="Top">
+            <TextBlock FontFamily="{StaticResource RetroTitleFont}" FontSize="28" FontWeight="Bold"
+                       FontStyle="Italic" Foreground="#000080" HorizontalAlignment="Center">
+                <Run Text="★" Foreground="#FF0000" /> Roy Controller Finger Smoother <Run Text="★" Foreground="#FF0000" />
+            </TextBlock>
+            <TextBlock Text="{DynamicResource S.Header.Subtitle}"
+                       HorizontalAlignment="Center" Foreground="#800000" Margin="0,2,0,0" />
+            <!-- <hr> 風の溝 -->
+            <Border Height="2" BorderBrush="#808080" BorderThickness="0,1,0,0" Background="White" Margin="0,6,0,8" />
+        </StackPanel>
+
+        <!-- 上部コントロールバー（2段: 状態と左右 / プリセット） -->
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <CheckBox x:Name="MasterEnabledCheck" Content="{DynamicResource S.Master}"
+                              FontWeight="Bold" VerticalContentAlignment="Center" Margin="0,0,12,0"
+                              Checked="OnHeaderControlChanged" Unchecked="OnHeaderControlChanged" />
+                    <Border x:Name="StatusBadge" Background="#C0C0C0" BorderBrush="Black" BorderThickness="1" Padding="6,2">
+                        <TextBlock x:Name="StatusText" Text="{DynamicResource S.Status.Disconnected}" Foreground="Black" FontWeight="Bold" />
+                    </Border>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <CheckBox x:Name="LinkLeftRightCheck" Content="{DynamicResource S.Link}"
+                              VerticalContentAlignment="Center" Margin="12,0,10,0"
+                              Checked="OnLinkChanged" Unchecked="OnLinkChanged" />
+                    <ComboBox x:Name="HandSelectorCombo" Width="88" Height="26"
+                              VerticalContentAlignment="Center"
+                              SelectionChanged="OnHandSelectionChanged">
+                        <ComboBoxItem Content="{DynamicResource S.Hand.Left}" IsSelected="True" />
+                        <ComboBoxItem Content="{DynamicResource S.Hand.Right}" />
+                    </ComboBox>
+                </StackPanel>
+            </Grid>
+
+            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                <TextBlock Text="{DynamicResource S.Preset.Label}" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,4,0" />
+                <ComboBox x:Name="PresetCombo" Width="240" Height="26" Margin="0,0,6,0"
+                          VerticalContentAlignment="Center"
+                          SelectionChanged="OnPresetComboSelectionChanged" />
+                <Button x:Name="OverwritePresetButton" Content="{DynamicResource S.Preset.Overwrite}" Height="26" Margin="0,0,6,0"
+                        IsEnabled="False" Click="OnOverwritePresetClick" />
+                <Button Content="{DynamicResource S.Preset.SaveNew}" Height="26" Click="OnSaveNewPresetClick" />
+            </StackPanel>
+        </StackPanel>
+
+        <!-- 下部フッター -->
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <Border Height="2" BorderBrush="#808080" BorderThickness="0,1,0,0" Background="White" Margin="0,0,0,6" />
+            <DockPanel>
+                <Button x:Name="SaveButton" Content="{DynamicResource S.Footer.Save}" DockPanel.Dock="Right" Height="26"
+                        FontWeight="Bold" Click="OnSaveClick" />
+                <TextBlock Text="{DynamicResource S.Footer.Note}"
+                           Foreground="#404040" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0" />
+            </DockPanel>
+        </StackPanel>
+
+        <!-- メインタブ -->
+        <TabControl>
+            <TabItem Header="{DynamicResource S.Tab.Primary}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <UniformGrid x:Name="PrimaryFingersGrid" Columns="2" Margin="4" />
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="{DynamicResource S.Tab.Secondary}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <UniformGrid x:Name="SecondaryFingersGrid" Columns="2" Margin="4" />
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="{DynamicResource S.Tab.Settings}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="10" MaxWidth="640" HorizontalAlignment="Left">
+                        <!-- Labels are bilingual on purpose, so a user who picked an unreadable language can switch back. -->
+                        <GroupBox Header="Language / 言語" Padding="8,6,8,8" Margin="0,0,0,10">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Language / 言語：" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <ComboBox x:Name="LanguageCombo" Width="200" Height="26" VerticalContentAlignment="Center"
+                                          SelectionChanged="OnLanguageSelectionChanged">
+                                    <ComboBoxItem Tag="auto" Content="Auto (System) / 自動" />
+                                    <ComboBoxItem Tag="en" Content="English" />
+                                    <ComboBoxItem Tag="ja" Content="日本語" />
+                                </ComboBox>
+                            </StackPanel>
+                        </GroupBox>
+
+                        <GroupBox Header="{DynamicResource S.Manage.Header}" Padding="8,6,8,8" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="{DynamicResource S.Manage.Note}"
+                                           Foreground="#404040" TextWrapping="Wrap" Margin="0,0,0,6" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ListBox x:Name="UserPresetListBox" Height="156" MinWidth="240"
+                                             SelectionChanged="OnUserPresetListSelectionChanged" />
+                                    <StackPanel Grid.Column="1" Width="160" Margin="8,0,0,0">
+                                        <Button x:Name="PresetApplyButton" Content="{DynamicResource S.Manage.Apply}" Height="26" Margin="0,0,0,4"
+                                                Click="OnManageApplyClick" />
+                                        <Button x:Name="PresetOverwriteButton" Content="{DynamicResource S.Manage.Overwrite}" Height="26" Margin="0,0,0,4"
+                                                Click="OnManageOverwriteClick" />
+                                        <Button x:Name="PresetRenameButton" Content="{DynamicResource S.Manage.Rename}" Height="26" Margin="0,0,0,4"
+                                                Click="OnManageRenameClick" />
+                                        <Button x:Name="PresetDuplicateButton" Content="{DynamicResource S.Manage.Duplicate}" Height="26" Margin="0,0,0,4"
+                                                Click="OnManageDuplicateClick" />
+                                        <UniformGrid Columns="2" Margin="0,0,0,4">
+                                            <Button x:Name="PresetUpButton" Content="{DynamicResource S.Manage.Up}" Height="26" MinWidth="0" Padding="4,3" Margin="0,0,2,0"
+                                                    Click="OnManageMoveUpClick" />
+                                            <Button x:Name="PresetDownButton" Content="{DynamicResource S.Manage.Down}" Height="26" MinWidth="0" Padding="4,3" Margin="2,0,0,0"
+                                                    Click="OnManageMoveDownClick" />
+                                        </UniformGrid>
+                                        <Button x:Name="PresetDeleteButton" Content="{DynamicResource S.Manage.Delete}" Height="26"
+                                                Click="OnManageDeleteClick" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </GroupBox>
+
+                        <GroupBox Header="{DynamicResource S.Startup.Header}" Padding="8,6,8,8">
+                            <StackPanel>
+                                <CheckBox x:Name="AutoStartCheck"
+                                          Content="{DynamicResource S.Startup.Windows}"
+                                          Margin="0,0,0,10"
+                                          Checked="OnAutoStartChanged" Unchecked="OnAutoStartChanged" />
+                                <CheckBox x:Name="SteamVrStartupCheck"
+                                          Content="{DynamicResource S.Startup.SteamVr}"
+                                          Margin="0,0,0,4"
+                                          Checked="OnSteamVrStartupChanged" Unchecked="OnSteamVrStartupChanged" />
+                                <TextBlock Text="{DynamicResource S.Startup.Note}"
+                                           Foreground="#404040" TextWrapping="Wrap" Margin="20,0,0,12" />
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="{DynamicResource S.OpenFolder}" Margin="0,0,8,0" Height="26"
+                                            Click="OnOpenConfigFolderClick" />
+                                    <Button Content="{DynamicResource S.Reset}" Height="26"
+                                            Click="OnResetClick" />
+                                </StackPanel>
+                            </StackPanel>
+                        </GroupBox>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

@@ -1,0 +1,169 @@
+# Roy Controller Finger Smoother
+
+> [!WARNING]
+> **Please read this first.**
+>
+> - Everything in this project was created by AI. I (the author) have not read any of the source code myself.
+> - All of the source code is published here.
+> - I cannot take any responsibility. Install and use it entirely at your own risk.
+> - The installer is only an extra. Because its risks are unknown, I recommend reading the source code and
+>   [building it yourself](#building-from-source).
+> - I do not plan regular updates, but I use this tool every day myself, so I will update it when needed.
+
+[日本語版 README はこちら](README.ja.md)
+
+An unofficial community tool for **Steam Frame controllers** (codenamed "Roy") on SteamVR.
+It smooths the finger tracking (skeletal input) of the controllers, so that fingers no longer
+jump, jitter or snap at the capacitive sensor boundaries (for example around the trigger and
+bumper), while still following fast, deliberate movements.
+
+It consists of two parts:
+
+- **SteamVR driver** (`driver_roy_finger_smoother.dll`): filters the 31 hand bones inside SteamVR,
+  so every application (VRChat, Resonite, ...) receives the smoothed fingers. Nothing is injected
+  into games.
+- **Settings app** (`RoyFingerSmoother.exe`): a small Windows app in a retro style to tune the
+  smoothing per finger, switch presets and start automatically with SteamVR. Changes apply
+  instantly.
+
+> [!IMPORTANT]
+> This project is **not affiliated with, endorsed by, or supported by Valve Corporation**.
+> "Steam", "SteamVR", "Steam Frame" and "Valve" are trademarks of Valve Corporation.
+> Use it at your own risk. A SteamVR update can change the internal interfaces this driver relies
+> on; if that happens, the driver simply stops smoothing (or SteamVR disables it) until it is updated.
+
+## Features
+
+- Adaptive 1€ (One Euro) filter on bone rotations: strong smoothing when fingers are still,
+  low latency when they move fast.
+- Input-side backlash deadzone with slow settling: removes boundary jitter without leaving the
+  finger stuck a few degrees short of fully open or closed.
+- Separate settings for thumb, index, middle, ring and pinky (plus the fingertip IK "aux" bones),
+  for each hand or linked.
+- Built-in presets **Strong** and **Weak**, plus up to 32 of your own presets. Switch them from the
+  app or the tray icon.
+- English and Japanese user interface (switchable without restart).
+- Optional auto start with Windows or with SteamVR.
+
+## Requirements
+
+- Windows 10 / 11 (64-bit)
+- SteamVR with Steam Frame support (the driver hooks `IVRDriverInput_003` / `_004` / `_005`)
+- [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) for the settings
+  app. The installer tells you if it is missing.
+
+## Installation
+
+### Installer (an extra; building from source is recommended)
+
+1. Download `RoyFingerSmoother-Setup-vX.Y.Z-win-x64.exe` from the
+   [Releases](../../releases) page.
+2. **Close SteamVR completely.**
+3. Run the installer. No administrator rights are needed; it installs to
+   `%LOCALAPPDATA%\Programs\RoyFingerSmoother` and registers the driver with SteamVR.
+4. Start SteamVR, then open **Roy Controller Finger Smoother** from the Start menu.
+
+The executables are not code-signed, so Windows SmartScreen may show "Windows protected your PC".
+Click **More info** → **Run anyway**. You can check that the file is the one published here by
+comparing its hash with `SHA256SUMS.txt` from the same release:
+
+```powershell
+Get-FileHash .\RoyFingerSmoother-Setup-v1.0.0-win-x64.exe -Algorithm SHA256
+```
+
+Updating: just run a newer installer (close SteamVR first). Your settings and presets are kept.
+
+### Portable zip
+
+1. Download and extract `RoyFingerSmoother-Portable-vX.Y.Z-win-x64.zip` to a permanent folder.
+2. Close SteamVR and run:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\register_driver.ps1
+   ```
+3. Start SteamVR and run `gui\RoyFingerSmoother.exe`.
+
+To remove it, close SteamVR, run `unregister_driver.ps1` and delete the folder.
+
+## Usage
+
+When SteamVR is running and the controllers are on, the status box at the top turns green:
+**"SteamVR connected - smoothing active"**.
+
+- **Smoothing enabled**: master switch.
+- **Link left/right**: use the same settings for both hands (otherwise pick the hand to edit).
+- **Preset**: switch between **[Built-in] Strong**, **[Built-in] Weak** and your own presets.
+  When you change a value, the preset shows as *Custom*; use **Overwrite** or **Save as new...**
+  to keep it. Manage your presets on the **Settings** tab.
+- Each finger card has quick **Weak / Mid / Strong** buttons and sliders:
+
+| Parameter | Meaning | Tip |
+|---|---|---|
+| `minCutoff` (Smoothness) | Filter cutoff at rest [Hz] | Lower = smoother but more lag |
+| `beta` (Fast-motion tracking) | How much the cutoff rises with speed | Higher = less lag on fast moves |
+| `deadzoneDeg` (Boundary jitter) | Input deadzone [deg] | Raise if fingers still twitch at rest |
+| `dCutoff` (Speed filter) | Cutoff of the speed estimate [Hz] | Usually leave at about 1.0 |
+
+- Closing the window with **[X]** keeps it running in the notification area (tray). Right-click
+  the tray icon to switch presets or exit. The driver keeps smoothing with the last settings even
+  when the app is closed.
+- **Settings** tab: language, user presets, auto start with Windows / SteamVR, open settings folder,
+  reset to defaults.
+
+Settings are stored in `%APPDATA%\RoyFingerSmoother\config.json`.
+
+## Checking that the driver is loaded
+
+Open `Steam\logs\vrserver.txt` (for example `C:\Program Files (x86)\Steam\logs\vrserver.txt`)
+and look for lines like:
+
+```
+roy_finger_smoother: [RoyFingerSmoother] Hooks installed (mask=0x7, updateSlots=...)
+roy_finger_smoother: [RoyFingerSmoother] CreateSkeletonComponent: ... side=Left ...
+```
+
+## Troubleshooting
+
+| Symptom | What to do |
+|---|---|
+| Status stays "SteamVR not connected" | Make sure SteamVR is running. Check `vrserver.txt` (above). In SteamVR, open **Settings → Startup / Shutdown → Manage Add-ons** and make sure `roy_finger_smoother` is enabled (SteamVR disables add-ons after a crash). |
+| "Waiting for finger input" | The driver is loaded but no hand skeleton was seen yet. Turn the controllers on and move your fingers. |
+| Left and right are swapped | Rare (happens if another driver created the skeleton before this one loaded). Enable **Link left/right**, or restart SteamVR. |
+| The settings app does not start | Install the .NET 8 Desktop Runtime (x64). |
+| "Could not access the shared memory" | Run SteamVR and the app with the same privileges (both normal, or both as administrator). |
+| Fingers feel delayed | Use **[Built-in] Weak**, or raise `minCutoff` / `beta` for that finger. |
+| Fingers still twitch at rest | Use **[Built-in] Strong**, or raise `deadzoneDeg`. |
+
+**Anti-cheat:** the driver runs inside SteamVR's own driver host (`vrserver.exe`), not inside any
+game, and only changes the finger data SteamVR passes on. Still, if a game's rules forbid input
+modifications, follow those rules.
+
+## Uninstall
+
+- Installer version: **Windows Settings → Apps → Installed apps → Roy Controller Finger Smoother →
+  Uninstall** (close SteamVR first). The uninstaller removes the driver registration and the auto
+  start entries, and asks whether to delete your settings and presets (default: keep).
+- Portable version: see [Portable zip](#portable-zip).
+
+## Building from source
+
+Requirements: Visual Studio 2022 (Desktop development with C++, includes CMake), .NET 8 SDK,
+and [Inno Setup 6](https://jrsoftware.org/isinfo.php) for the installer. The OpenVR header,
+nlohmann/json and MinHook are downloaded by CMake at configure time.
+
+```powershell
+# Full release build: driver + app + portable zip + installer + SHA256SUMS (output: dist\)
+powershell -ExecutionPolicy Bypass -File .\scripts\build_release.ps1
+
+# Developer workflow: build the driver and register driver\build\roy_finger_smoother with SteamVR
+cmake -S driver -B driver/build -A x64
+cmake --build driver/build --config Release
+powershell -ExecutionPolicy Bypass -File .\scripts\register_driver.ps1   # unregister_driver.ps1 to undo
+dotnet run --project gui -c Release
+```
+
+How the driver and the app work internally is described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## License
+
+[MIT](LICENSE). Third-party components (OpenVR SDK, JSON for Modern C++, MinHook) are listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -1,0 +1,961 @@
+// File: gui/MainWindow.xaml.cs
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using Drawing = System.Drawing;
+using WinForms = System.Windows.Forms;
+
+namespace FingerSmootherGui;
+
+public partial class MainWindow : Window
+{
+    private const string RunRegistryKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunAppValueName = "RoyControllerFingerSmoother";
+
+    private readonly SharedMemoryClient _shm;
+    private readonly DispatcherTimer _statusTimer;
+    private readonly DispatcherTimer _saveDebounceTimer;
+    private readonly DispatcherTimer _saveFeedbackTimer;
+    private readonly WinForms.NotifyIcon _trayIcon;
+    private readonly WinForms.ToolStripMenuItem _trayToggleItem;
+    private readonly WinForms.ToolStripMenuItem _trayPresetMenu;
+
+    /// <summary>プリセットのコンボボックスで「＊カスタム」一時項目を表す Tag</summary>
+    private const string CustomPresetTag = "custom";
+    private bool _suppressPresetEvents;
+    private string _presetUiSignature = "";
+
+    private readonly WinForms.ToolStripMenuItem _trayOpenItem;
+    private readonly WinForms.ToolStripMenuItem _trayExitItem;
+    private int _statusState;
+    private string _statusIfaceInfo = "";
+
+    private ConfigJsonModel _config;
+    private bool _suppressUiEvents;
+    private bool _isExplicitExit;
+    private bool _cleanedUp;
+
+    private uint _lastHeartbeat;
+    private uint _lastSkeletonHits;
+    private int _currentIconState = -1;
+
+    private readonly FingerCard _indexCard;
+    private readonly FingerCard _middleCard;
+    private readonly FingerCard _thumbCard;
+    private readonly FingerCard _ringCard;
+    private readonly FingerCard _pinkyCard;
+    private readonly FingerCard _auxCard;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
+    public MainWindow(bool startMinimized, SharedMemoryClient shm)
+    {
+        InitializeComponent();
+
+        _config = ConfigStorage.Load();
+        _shm = shm;
+        Loc.Apply(_config.Language);
+
+        _indexCard = new FingerCard("S.Finger.Index.Title", "S.Finger.Index.Desc");
+        _middleCard = new FingerCard("S.Finger.Middle.Title", "S.Finger.Middle.Desc");
+        _thumbCard = new FingerCard("S.Finger.Thumb.Title", "S.Finger.Thumb.Desc");
+        _ringCard = new FingerCard("S.Finger.Ring.Title", "S.Finger.Ring.Desc");
+        _pinkyCard = new FingerCard("S.Finger.Pinky.Title", "S.Finger.Pinky.Desc");
+        _auxCard = new FingerCard(
+            "S.Finger.Aux.Title",
+            "S.Finger.Aux.Desc",
+            showQuickPresets: false,
+            showSliders: false);
+
+        _indexCard.ValueChanged += v => UpdateFinger((h, val) => h.Index = val, v);
+        _middleCard.ValueChanged += v => UpdateFinger((h, val) => h.Middle = val, v);
+        _thumbCard.ValueChanged += v => UpdateFinger((h, val) => h.Thumb = val, v);
+        _ringCard.ValueChanged += v => UpdateFinger((h, val) => h.Ring = val, v);
+        _pinkyCard.ValueChanged += v => UpdateFinger((h, val) => h.Pinky = val, v);
+        _auxCard.ValueChanged += v => UpdateFinger((h, val) => h.Aux = val, v);
+
+        PrimaryFingersGrid.Children.Add(_indexCard);
+        PrimaryFingersGrid.Children.Add(_middleCard);
+
+        SecondaryFingersGrid.Children.Add(_thumbCard);
+        SecondaryFingersGrid.Children.Add(_ringCard);
+        SecondaryFingersGrid.Children.Add(_pinkyCard);
+        SecondaryFingersGrid.Children.Add(_auxCard);
+
+        // システムトレイ構築
+        var menu = new WinForms.ContextMenuStrip();
+        _trayOpenItem = new WinForms.ToolStripMenuItem();
+        _trayOpenItem.Click += (_, _) => ShowAndActivate();
+        menu.Items.Add(_trayOpenItem);
+
+        _trayToggleItem = new WinForms.ToolStripMenuItem()
+        {
+            CheckOnClick = true,
+            Checked = _config.MasterEnabled
+        };
+        _trayToggleItem.Click += (_, _) =>
+        {
+            _config.MasterEnabled = _trayToggleItem.Checked;
+            SyncUiFromConfig();
+            PushAndScheduleSave();
+        };
+        menu.Items.Add(_trayToggleItem);
+
+        // ユーザープリセットの追加・名前変更に追従するよう、開くたびに作り直す
+        _trayPresetMenu = new WinForms.ToolStripMenuItem();
+        _trayPresetMenu.DropDownOpening += (_, _) => RebuildTrayPresetMenu();
+        menu.Items.Add(_trayPresetMenu);
+
+        menu.Items.Add(new WinForms.ToolStripSeparator());
+        _trayExitItem = new WinForms.ToolStripMenuItem();
+        _trayExitItem.Click += (_, _) => ExitApplication();
+        menu.Items.Add(_trayExitItem);
+        UpdateTrayTexts();
+
+        _trayIcon = new WinForms.NotifyIcon
+        {
+            Text = "Roy Controller Finger Smoother",
+            Visible = true,
+            ContextMenuStrip = menu
+        };
+        SetTrayIconState(0);
+        _trayIcon.MouseClick += (_, e) =>
+        {
+            if (e.Button == WinForms.MouseButtons.Left)
+            {
+                if (IsVisible && WindowState != WindowState.Minimized)
+                {
+                    Hide();
+                }
+                else
+                {
+                    ShowAndActivate();
+                }
+            }
+        };
+
+        _saveDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+        _saveDebounceTimer.Tick += (_, _) =>
+        {
+            _saveDebounceTimer.Stop();
+            // 失敗しても共有メモリへの反映は済んでいるため、次回変更時の再保存に任せる
+            if (!ConfigStorage.TrySave(_config, out string? err))
+            {
+                Debug.WriteLine($"[RoyFingerSmoother] Debounced save failed: {err}");
+            }
+        };
+
+        _saveFeedbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+        _saveFeedbackTimer.Tick += (_, _) =>
+        {
+            _saveFeedbackTimer.Stop();
+            SaveButton.SetResourceReference(ContentProperty, "S.Footer.Save");
+            SaveButton.ToolTip = null;
+        };
+
+        _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+        _statusTimer.Tick += (_, _) => PollDriverStatus();
+        _statusTimer.Start();
+
+        Application.Current.SessionEnding += OnSessionEnding;
+
+        // exe を移動した場合でも自動起動が壊れないよう、登録済みのパスを現在の exe に合わせる
+        RefreshAutoStartPathIfStale();
+        SteamVrStartup.RefreshManifestPathIfStale();
+        SyncStartupChecks();
+        SyncUiFromConfig();
+        SyncLanguageCombo();
+        RefreshPresetUi();
+        RebuildUserPresetList(null);
+        RebuildTrayPresetMenu();
+        Loc.LanguageChanged += OnLanguageChanged;
+        _shm.PushConfig(_config);
+
+        if (startMinimized)
+        {
+            Hide();
+        }
+    }
+
+    private HandJsonModel ActiveHand =>
+        (_config.LinkLeftRight || HandSelectorCombo.SelectedIndex == 0) ? _config.Left : _config.Right;
+
+    private void SyncUiFromConfig()
+    {
+        _suppressUiEvents = true;
+        MasterEnabledCheck.IsChecked = _config.MasterEnabled;
+        _trayToggleItem.Checked = _config.MasterEnabled;
+        LinkLeftRightCheck.IsChecked = _config.LinkLeftRight;
+        HandSelectorCombo.IsEnabled = !_config.LinkLeftRight;
+
+        var hand = ActiveHand;
+        _indexCard.LoadFrom(hand.Index);
+        _middleCard.LoadFrom(hand.Middle);
+        _thumbCard.LoadFrom(hand.Thumb);
+        _ringCard.LoadFrom(hand.Ring);
+        _pinkyCard.LoadFrom(hand.Pinky);
+        _auxCard.LoadFrom(hand.Aux);
+        _suppressUiEvents = false;
+    }
+
+    private void UpdateFinger(Action<HandJsonModel, FingerJsonModel> setter, FingerJsonModel value)
+    {
+        if (_suppressUiEvents) return;
+        if (_config.LinkLeftRight)
+        {
+            setter(_config.Left, value.Clone());
+            setter(_config.Right, value.Clone());
+        }
+        else
+        {
+            setter(ActiveHand, value.Clone());
+        }
+        PushAndScheduleSave();
+        RefreshPresetUi();
+    }
+
+    private void PushAndScheduleSave()
+    {
+        _shm.PushConfig(_config);
+        _saveDebounceTimer.Stop();
+        _saveDebounceTimer.Start();
+    }
+
+    private void PollDriverStatus()
+    {
+        var status = _shm.ReadDriverStatus();
+        bool driverAlive = status.DriverHeartbeat != _lastHeartbeat;
+        bool receivingFingers = status.SkeletonHookHits != _lastSkeletonHits;
+        _lastHeartbeat = status.DriverHeartbeat;
+        _lastSkeletonHits = status.SkeletonHookHits;
+
+        var ifaceParts = new System.Collections.Generic.List<string>(3);
+        if ((status.HookedInterfaceMask & 1u) != 0) ifaceParts.Add("v003");
+        if ((status.HookedInterfaceMask & 2u) != 0) ifaceParts.Add("v004");
+        if ((status.HookedInterfaceMask & 4u) != 0) ifaceParts.Add("v005");
+        string ifaceInfo = string.Join("+", ifaceParts);
+
+        _statusIfaceInfo = ifaceInfo;
+        _statusState = (driverAlive && receivingFingers) ? 2 : driverAlive ? 1 : 0;
+        RenderStatus();
+        SetTrayIconState(_statusState);
+    }
+
+    /// <summary>Draws the status badge from the last polled state (also used when the language changes).</summary>
+    private void RenderStatus()
+    {
+        switch (_statusState)
+        {
+            case 2:
+                StatusText.Text = Loc.Format("S.Status.Active", _statusIfaceInfo);
+                StatusBadge.Background = new SolidColorBrush(Color.FromRgb(0, 255, 0));
+                break;
+            case 1:
+                StatusText.Text = Loc.Format("S.Status.Waiting", _statusIfaceInfo);
+                StatusBadge.Background = new SolidColorBrush(Color.FromRgb(255, 255, 0));
+                break;
+            default:
+                StatusText.Text = Loc.Get("S.Status.Disconnected");
+                StatusBadge.Background = new SolidColorBrush(Color.FromRgb(192, 192, 192));
+                break;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Language
+    // -------------------------------------------------------------------------
+
+    private void UpdateTrayTexts()
+    {
+        _trayOpenItem.Text = Loc.Get("S.Tray.Open");
+        _trayToggleItem.Text = Loc.Get("S.Master");
+        _trayPresetMenu.Text = Loc.Get("S.Tray.Presets");
+        _trayExitItem.Text = Loc.Get("S.Tray.Exit");
+    }
+
+    private void SyncLanguageCombo()
+    {
+        _suppressUiEvents = true;
+        foreach (var item in LanguageCombo.Items)
+        {
+            if (item is ComboBoxItem { Tag: string tag } cbi && tag == _config.Language)
+            {
+                LanguageCombo.SelectedItem = cbi;
+            }
+        }
+        _suppressUiEvents = false;
+    }
+
+    private void OnLanguageSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || !IsLoaded) return;
+        if (LanguageCombo.SelectedItem is not ComboBoxItem { Tag: string tag } || tag == _config.Language) return;
+        _config.Language = tag;
+        Loc.Apply(tag);
+        _saveDebounceTimer.Stop();
+        _saveDebounceTimer.Start();
+    }
+
+    /// <summary>XAML follows automatically via DynamicResource; refresh the texts that code sets directly.</summary>
+    private void OnLanguageChanged()
+    {
+        UpdateTrayTexts();
+        RenderStatus();
+        RebuildTrayPresetMenu();
+        _presetUiSignature = "";
+        RefreshPresetUi();
+    }
+
+    private void SetTrayIconState(int state)
+    {
+        if (_currentIconState == state) return;
+        _currentIconState = state;
+
+        Drawing.Color color = state switch
+        {
+            2 => Drawing.Color.FromArgb(46, 204, 113), // 緑: 補正動作中
+            1 => Drawing.Color.FromArgb(241, 196, 15), // 黄: SteamVR接続済
+            _ => Drawing.Color.FromArgb(149, 165, 166) // 灰: 未接続
+        };
+
+        using var bmp = new Drawing.Bitmap(16, 16);
+        using (var g = Drawing.Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.Clear(Drawing.Color.Transparent);
+            using var brush = new Drawing.SolidBrush(color);
+            using var pen = new Drawing.Pen(Drawing.Color.White, 1.5f);
+            g.FillEllipse(brush, 2, 2, 12, 12);
+            g.DrawEllipse(pen, 2, 2, 12, 12);
+        }
+
+        IntPtr hIcon = bmp.GetHicon();
+        var oldIcon = _trayIcon.Icon;
+        using (var tempIcon = Drawing.Icon.FromHandle(hIcon))
+        {
+            _trayIcon.Icon = (Drawing.Icon)tempIcon.Clone();
+        }
+        DestroyIcon(hIcon);
+        oldIcon?.Dispose();
+    }
+
+
+    /// <summary>自動起動のチェック表示を実際の登録状態に合わせる（SteamVR 側 UI での変更も反映）</summary>
+    private void SyncStartupChecks()
+    {
+        bool prev = _suppressUiEvents;
+        _suppressUiEvents = true;
+        AutoStartCheck.IsChecked = IsAutoStartEnabled();
+        if (SteamVrStartupCheck.IsEnabled)  // 登録処理の実行中は上書きしない
+        {
+            SteamVrStartupCheck.IsChecked = SteamVrStartup.IsEnabledCached();
+        }
+        _suppressUiEvents = prev;
+    }
+
+    public void ShowAndActivate()
+    {
+        SyncStartupChecks();
+        Show();
+        WindowState = WindowState.Normal;
+        Activate();
+        // 他ウィンドウ（VRオーバーレイ等）の背後に回り込まないよう一瞬だけ最前面化
+        Topmost = true;
+        Topmost = false;
+        Focus();
+    }
+
+    private void CleanupResources()
+    {
+        if (_cleanedUp) return;
+        _cleanedUp = true;
+
+        _saveDebounceTimer.Stop();
+        _saveFeedbackTimer.Stop();
+        _statusTimer.Stop();
+        Application.Current.SessionEnding -= OnSessionEnding;
+        Loc.LanguageChanged -= OnLanguageChanged;
+
+        ConfigStorage.TrySave(_config, out _);
+
+        _trayIcon.Visible = false;
+        var icon = _trayIcon.Icon;
+        var menu = _trayIcon.ContextMenuStrip;
+        _trayIcon.Icon = null;
+        _trayIcon.ContextMenuStrip = null;
+        _trayIcon.Dispose();
+        icon?.Dispose();
+        menu?.Dispose();
+        _shm.Dispose();
+    }
+
+    private void OnSessionEnding(object sender, SessionEndingCancelEventArgs e)
+    {
+        _isExplicitExit = true;
+        CleanupResources();
+    }
+
+    internal void ExitApplication()
+    {
+        _isExplicitExit = true;
+        CleanupResources();
+        Application.Current.Shutdown();
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!_isExplicitExit)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
+        base.OnClosing(e);
+    }
+
+    private void OnHeaderControlChanged(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        _config.MasterEnabled = MasterEnabledCheck.IsChecked == true;
+        _trayToggleItem.Checked = _config.MasterEnabled;
+        PushAndScheduleSave();
+    }
+
+    private void OnLinkChanged(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        bool link = LinkLeftRightCheck.IsChecked == true;
+        if (link && !_config.LinkLeftRight)
+        {
+            // 連動ON時は「直前まで画面に表示していた側」の設定で両手を揃える
+            bool showingRight = HandSelectorCombo.SelectedIndex == 1;
+            var source = showingRight ? _config.Right : _config.Left;
+            var copy = source.Clone();
+            if (showingRight) _config.Left = copy; else _config.Right = copy;
+        }
+        _config.LinkLeftRight = link;
+        if (link)
+        {
+            // 連動中は左手(=適用される設定)の表示に戻しておく
+            _suppressUiEvents = true;
+            HandSelectorCombo.SelectedIndex = 0;
+            _suppressUiEvents = false;
+        }
+        SyncUiFromConfig();
+        PushAndScheduleSave();
+        RefreshPresetUi();
+    }
+
+    private void OnHandSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || !IsLoaded) return;
+        SyncUiFromConfig();
+    }
+
+
+    private void OnSaveClick(object sender, RoutedEventArgs e)
+    {
+        _saveDebounceTimer.Stop();
+        _shm.PushConfig(_config);
+        bool ok = ConfigStorage.TrySave(_config, out string? err);
+        SaveButton.Content = Loc.Get(ok ? "S.Footer.Saved" : "S.Footer.SaveFailed");
+        if (!ok)
+        {
+            SaveButton.ToolTip = err;
+        }
+
+        _saveFeedbackTimer.Stop();
+        _saveFeedbackTimer.Start();
+    }
+
+    private void OnResetClick(object sender, RoutedEventArgs e)
+    {
+        string message = Loc.Format("S.Msg.ResetConfirm", PresetCatalog.BuiltinDisplayName(PresetCatalog.DefaultId));
+        if (MessageBox.Show(this, message, Loc.Get("S.Msg.ResetTitle"), MessageBoxButton.OKCancel, MessageBoxImage.Question)
+            != MessageBoxResult.OK)
+        {
+            return;
+        }
+        ApplyPresetById(PresetCatalog.DefaultId);
+    }
+
+    // -------------------------------------------------------------------------
+    // プリセット
+    // -------------------------------------------------------------------------
+
+    private UserPresetModel? ActivePreset => PresetCatalog.Resolve(_config, _config.ActivePresetId);
+
+    /// <summary>現在の値が、最後に適用・保存したプリセットと食い違っているか</summary>
+    private bool IsPresetDirty()
+    {
+        var active = ActivePreset;
+        return active == null || !active.Matches(_config);
+    }
+
+    private bool IsActivePresetId(string id) =>
+        string.Equals(_config.ActivePresetId, id, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 上部のプリセットコンボと [上書き保存] の状態を、現在の値に合わせる。
+    /// 値がプリセットと食い違ったら先頭に「＊カスタム」を出して選択する（元のプリセットを選び直すと元の値に戻せる）。
+    /// </summary>
+    private void RefreshPresetUi()
+    {
+        bool dirty = IsPresetDirty();
+        string? editingUser = ActivePreset != null ? PresetCatalog.UserNameFromId(_config.ActivePresetId) : null;
+        OverwritePresetButton.IsEnabled = dirty && editingUser != null;
+
+        string signature = string.Join("|",
+            dirty ? "1" : "0",
+            _config.ActivePresetId,
+            string.Join("/", _config.Presets.ConvertAll(p => p.Name)));
+        if (signature == _presetUiSignature) return;
+        _presetUiSignature = signature;
+
+        _suppressPresetEvents = true;
+        try
+        {
+            PresetCombo.Items.Clear();
+            ComboBoxItem? selected = null;
+
+            if (dirty)
+            {
+                selected = new ComboBoxItem
+                {
+                    Content = editingUser != null
+                        ? Loc.Format("S.Preset.CustomEditing", editingUser)
+                        : Loc.Get("S.Preset.CustomUnsaved"),
+                    Tag = CustomPresetTag,
+                    Foreground = new SolidColorBrush(Color.FromRgb(128, 0, 0))
+                };
+                PresetCombo.Items.Add(selected);
+            }
+
+            foreach (string builtinId in PresetCatalog.BuiltinIds)
+            {
+                var item = new ComboBoxItem { Content = PresetCatalog.BuiltinDisplayName(builtinId), Tag = builtinId };
+                PresetCombo.Items.Add(item);
+                if (!dirty && IsActivePresetId(builtinId)) selected = item;
+            }
+
+            if (_config.Presets.Count > 0)
+            {
+                PresetCombo.Items.Add(new Separator { IsEnabled = false });
+            }
+
+            foreach (var preset in _config.Presets)
+            {
+                string id = PresetCatalog.UserId(preset.Name);
+                var item = new ComboBoxItem { Content = preset.Name, Tag = id };
+                PresetCombo.Items.Add(item);
+                if (!dirty && IsActivePresetId(id)) selected = item;
+            }
+
+            PresetCombo.SelectedItem = selected;
+        }
+        finally
+        {
+            _suppressPresetEvents = false;
+        }
+    }
+
+    private void OnPresetComboSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressPresetEvents) return;
+        if (PresetCombo.SelectedItem is ComboBoxItem { Tag: string id } && id != CustomPresetTag)
+        {
+            // SelectionChanged の中でコンボの項目を作り直さないよう、処理を後回しにする
+            Dispatcher.BeginInvoke(() => ApplyPresetById(id), DispatcherPriority.Background);
+        }
+    }
+
+    /// <summary>プリセットを適用する（masterEnabled は変えない）</summary>
+    private void ApplyPresetById(string id)
+    {
+        var preset = PresetCatalog.Resolve(_config, id);
+        if (preset == null)
+        {
+            RefreshPresetUi();
+            return;
+        }
+
+        preset.ApplyTo(_config);
+        _config.ActivePresetId = PresetCatalog.IsUserId(id) ? PresetCatalog.UserId(preset.Name) : id;
+
+        if (_config.LinkLeftRight)
+        {
+            _suppressUiEvents = true;
+            HandSelectorCombo.SelectedIndex = 0;
+            _suppressUiEvents = false;
+        }
+        SyncUiFromConfig();
+        PushAndScheduleSave();
+        _presetUiSignature = "";
+        RefreshPresetUi();
+    }
+
+    private void RebuildTrayPresetMenu()
+    {
+        _trayPresetMenu.DropDownItems.Clear();
+        bool dirty = IsPresetDirty();
+
+        foreach (string builtinId in PresetCatalog.BuiltinIds)
+        {
+            _trayPresetMenu.DropDownItems.Add(MakeTrayPresetItem(
+                PresetCatalog.BuiltinDisplayName(builtinId), builtinId, !dirty && IsActivePresetId(builtinId)));
+        }
+        if (_config.Presets.Count > 0)
+        {
+            _trayPresetMenu.DropDownItems.Add(new WinForms.ToolStripSeparator());
+        }
+        foreach (var preset in _config.Presets)
+        {
+            string id = PresetCatalog.UserId(preset.Name);
+            _trayPresetMenu.DropDownItems.Add(MakeTrayPresetItem(preset.Name, id, !dirty && IsActivePresetId(id)));
+        }
+    }
+
+    private WinForms.ToolStripMenuItem MakeTrayPresetItem(string label, string id, bool isChecked)
+    {
+        // "&" はメニューのアクセスキーとして解釈されるのでエスケープする
+        var item = new WinForms.ToolStripMenuItem(label.Replace("&", "&&")) { Checked = isChecked };
+        item.Click += (_, _) => ApplyPresetById(id);
+        return item;
+    }
+
+    /// <summary>プリセット操作の結果をすぐにファイルへ書く（デバウンスを待たない）</summary>
+    private void SavePresetChangesNow()
+    {
+        _saveDebounceTimer.Stop();
+        if (!ConfigStorage.TrySave(_config, out string? err))
+        {
+            MessageBox.Show(this, Loc.Format("S.Msg.SaveFailed", err),
+                Loc.Get("S.AppName"), MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        RefreshPresetUi();
+    }
+
+    private bool CheckPresetLimit()
+    {
+        if (_config.Presets.Count < PresetCatalog.MaxUserPresets) return true;
+        MessageBox.Show(this, Loc.Format("S.Msg.PresetLimit", PresetCatalog.MaxUserPresets),
+            Loc.Get("S.AppName"), MessageBoxButton.OK, MessageBoxImage.Information);
+        return false;
+    }
+
+    private void OnOverwritePresetClick(object sender, RoutedEventArgs e)
+    {
+        string? name = PresetCatalog.UserNameFromId(_config.ActivePresetId);
+        var target = name != null ? _config.FindUserPreset(name) : null;
+        if (target == null) return;
+
+        int index = _config.Presets.IndexOf(target);
+        _config.Presets[index] = UserPresetModel.FromConfig(target.Name, _config);
+        SavePresetChangesNow();
+        RebuildUserPresetList(target.Name);
+    }
+
+    private void OnSaveNewPresetClick(object sender, RoutedEventArgs e)
+    {
+        if (!CheckPresetLimit()) return;
+
+        var dialog = new PresetNameDialog(this, Loc.Get("S.Dialog.SaveTitle"), PresetCatalog.NextDefaultName(_config), PresetCatalog.ValidateName);
+        if (dialog.ShowDialog() != true) return;
+        string name = dialog.EnteredName;
+
+        var existing = _config.FindUserPreset(name);
+        if (existing != null)
+        {
+            if (MessageBox.Show(this, Loc.Format("S.Msg.OverwriteExisting", existing.Name),
+                    Loc.Get("S.Dialog.SaveTitle"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            {
+                return;
+            }
+            name = existing.Name;
+            _config.Presets[_config.Presets.IndexOf(existing)] = UserPresetModel.FromConfig(name, _config);
+        }
+        else
+        {
+            _config.Presets.Add(UserPresetModel.FromConfig(name, _config));
+        }
+
+        _config.ActivePresetId = PresetCatalog.UserId(name);
+        SavePresetChangesNow();
+        RebuildUserPresetList(name);
+    }
+
+    // ----- 管理画面（「常駐・設定」タブ） -----
+
+    private UserPresetModel? SelectedManagedPreset =>
+        UserPresetListBox.SelectedIndex >= 0 && UserPresetListBox.SelectedIndex < _config.Presets.Count
+            ? _config.Presets[UserPresetListBox.SelectedIndex]
+            : null;
+
+    private void RebuildUserPresetList(string? selectName)
+    {
+        selectName ??= SelectedManagedPreset?.Name;
+        UserPresetListBox.Items.Clear();
+        int selectIndex = -1;
+        for (int i = 0; i < _config.Presets.Count; i++)
+        {
+            string name = _config.Presets[i].Name;
+            UserPresetListBox.Items.Add(name);
+            if (selectName != null && string.Equals(name, selectName, StringComparison.OrdinalIgnoreCase))
+            {
+                selectIndex = i;
+            }
+        }
+        UserPresetListBox.SelectedIndex = selectIndex;
+        UpdateManageButtons();
+    }
+
+    private void UpdateManageButtons()
+    {
+        int index = UserPresetListBox.SelectedIndex;
+        bool has = index >= 0 && index < _config.Presets.Count;
+        PresetApplyButton.IsEnabled = has;
+        PresetOverwriteButton.IsEnabled = has;
+        PresetRenameButton.IsEnabled = has;
+        PresetDuplicateButton.IsEnabled = has;
+        PresetDeleteButton.IsEnabled = has;
+        PresetUpButton.IsEnabled = has && index > 0;
+        PresetDownButton.IsEnabled = has && index < _config.Presets.Count - 1;
+    }
+
+    private void OnUserPresetListSelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateManageButtons();
+
+    private void OnManageApplyClick(object sender, RoutedEventArgs e)
+    {
+        if (SelectedManagedPreset is { } preset)
+        {
+            ApplyPresetById(PresetCatalog.UserId(preset.Name));
+        }
+    }
+
+    private void OnManageOverwriteClick(object sender, RoutedEventArgs e)
+    {
+        if (SelectedManagedPreset is not { } preset) return;
+        if (MessageBox.Show(this, Loc.Format("S.Msg.OverwriteConfirm", preset.Name),
+                Loc.Get("S.Msg.OverwriteTitle"), MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
+        {
+            return;
+        }
+        _config.Presets[_config.Presets.IndexOf(preset)] = UserPresetModel.FromConfig(preset.Name, _config);
+        _config.ActivePresetId = PresetCatalog.UserId(preset.Name);
+        SavePresetChangesNow();
+        RebuildUserPresetList(preset.Name);
+    }
+
+    private void OnManageRenameClick(object sender, RoutedEventArgs e)
+    {
+        if (SelectedManagedPreset is not { } preset) return;
+        var dialog = new PresetNameDialog(this, Loc.Get("S.Dialog.RenameTitle"), preset.Name, name =>
+            PresetCatalog.ValidateName(name) ??
+            (_config.FindUserPreset(name) is { } other && !ReferenceEquals(other, preset)
+                ? Loc.Get("S.Name.Duplicate")
+                : null));
+        if (dialog.ShowDialog() != true) return;
+
+        bool wasActive = IsActivePresetId(PresetCatalog.UserId(preset.Name));
+        preset.Name = dialog.EnteredName;
+        if (wasActive)
+        {
+            _config.ActivePresetId = PresetCatalog.UserId(preset.Name);
+        }
+        SavePresetChangesNow();
+        RebuildUserPresetList(preset.Name);
+    }
+
+    private void OnManageDuplicateClick(object sender, RoutedEventArgs e)
+    {
+        if (SelectedManagedPreset is not { } preset) return;
+        if (!CheckPresetLimit()) return;
+
+        var copy = preset.Clone();
+        copy.Name = PresetCatalog.DuplicateName(_config, preset.Name);
+        _config.Presets.Insert(_config.Presets.IndexOf(preset) + 1, copy);
+        SavePresetChangesNow();
+        RebuildUserPresetList(copy.Name);
+    }
+
+    private void OnManageMoveUpClick(object sender, RoutedEventArgs e) => MoveSelectedPreset(-1);
+
+    private void OnManageMoveDownClick(object sender, RoutedEventArgs e) => MoveSelectedPreset(+1);
+
+    private void MoveSelectedPreset(int delta)
+    {
+        if (SelectedManagedPreset is not { } preset) return;
+        int index = _config.Presets.IndexOf(preset);
+        int target = index + delta;
+        if (target < 0 || target >= _config.Presets.Count) return;
+
+        _config.Presets.RemoveAt(index);
+        _config.Presets.Insert(target, preset);
+        SavePresetChangesNow();
+        RebuildUserPresetList(preset.Name);
+    }
+
+    private void OnManageDeleteClick(object sender, RoutedEventArgs e)
+    {
+        if (SelectedManagedPreset is not { } preset) return;
+        if (MessageBox.Show(this, Loc.Format("S.Msg.DeleteConfirm", preset.Name),
+                Loc.Get("S.Msg.DeleteTitle"), MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK)
+        {
+            return;
+        }
+
+        int index = _config.Presets.IndexOf(preset);
+        if (IsActivePresetId(PresetCatalog.UserId(preset.Name)))
+        {
+            // 値はそのまま残し、「＊カスタム（未保存）」の状態にする
+            _config.ActivePresetId = "";
+        }
+        _config.Presets.RemoveAt(index);
+        SavePresetChangesNow();
+
+        string? next = _config.Presets.Count == 0 ? null : _config.Presets[Math.Min(index, _config.Presets.Count - 1)].Name;
+        RebuildUserPresetList(next);
+    }
+
+    private void OnOpenConfigFolderClick(object sender, RoutedEventArgs e)
+    {
+        ConfigStorage.TrySave(_config, out _);
+        try
+        {
+            System.IO.Directory.CreateDirectory(ConfigStorage.ConfigDirectory);
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = ConfigStorage.ConfigDirectory,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, Loc.Format("S.Msg.OpenFolderFailed", ex.Message),
+                Loc.Get("S.AppName"), MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void OnAutoStartChanged(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents || !IsLoaded) return;
+        bool want = AutoStartCheck.IsChecked == true;
+        if (!SetAutoStart(want, out string? error))
+        {
+            _suppressUiEvents = true;
+            AutoStartCheck.IsChecked = IsAutoStartEnabled();
+            _suppressUiEvents = false;
+            MessageBox.Show(this, error ?? Loc.Get("S.Msg.AutoStartFailed"),
+                Loc.Get("S.AppName"), MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async void OnSteamVrStartupChanged(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents || !IsLoaded) return;
+        bool want = SteamVrStartupCheck.IsChecked == true;
+
+        SteamVrStartupCheck.IsEnabled = false;
+        string? error = null;
+        bool ok = await System.Threading.Tasks.Task.Run(() => SteamVrStartup.TrySetEnabled(want, out error));
+        if (_cleanedUp) return;  // 待機中にトレイから終了された
+        SteamVrStartupCheck.IsEnabled = true;
+
+        if (!ok)
+        {
+            _suppressUiEvents = true;
+            SteamVrStartupCheck.IsChecked = !want;
+            _suppressUiEvents = false;
+            MessageBox.Show(this, error ?? Loc.Get("S.Msg.SteamVrStartupFailed"),
+                Loc.Get("S.AppName"), MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    /// <summary>Windows 自動起動が有効で、登録されている exe がもう存在しない場合に現在の exe で書き直す</summary>
+    private static void RefreshAutoStartPathIfStale()
+    {
+        try
+        {
+            string? exePath = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(exePath) ||
+                exePath.EndsWith("dotnet.exe", StringComparison.OrdinalIgnoreCase)) return;
+
+            using var key = Registry.CurrentUser.OpenSubKey(RunRegistryKeyPath, true);
+            if (key?.GetValue(RunAppValueName) is not string current) return;
+
+            // 登録済みの exe がまだ存在する場合は上書きしない
+            // （開発用と配布用など複数の exe を併用していても、意図した登録を勝手に切り替えない）
+            string? registeredExe = ExtractExePathFromCommand(current);
+            if (string.IsNullOrEmpty(registeredExe) || !System.IO.File.Exists(registeredExe))
+            {
+                key.SetValue(RunAppValueName, $"\"{exePath}\" --minimized");
+            }
+        }
+        catch
+        {
+            // 失敗しても既存の登録はそのまま
+        }
+    }
+
+    /// <summary>"C:\path\app.exe" --args 形式のコマンドラインから exe のパスを取り出す</summary>
+    private static string? ExtractExePathFromCommand(string command)
+    {
+        command = command.Trim();
+        if (command.StartsWith('"'))
+        {
+            int endQuote = command.IndexOf('"', 1);
+            return endQuote > 1 ? command[1..endQuote] : null;
+        }
+        int space = command.IndexOf(' ');
+        return space > 0 ? command[..space] : command;
+    }
+
+    private static bool IsAutoStartEnabled()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(RunRegistryKeyPath, false);
+        return key?.GetValue(RunAppValueName) != null;
+    }
+
+    internal static bool SetAutoStart(bool enable, out string? error)
+    {
+        error = null;
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunRegistryKeyPath, true);
+            if (key == null)
+            {
+                error = Loc.Get("S.Msg.RunKeyOpenFailed");
+                return false;
+            }
+            if (enable)
+            {
+                string? exePath = Environment.ProcessPath;
+                if (string.IsNullOrEmpty(exePath) ||
+                    exePath.EndsWith("dotnet.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    // dotnet run 実行時に dotnet.exe 自体を登録してしまう事故を防ぐ
+                    error = Loc.Get("S.Msg.DotnetRun");
+                    return false;
+                }
+                key.SetValue(RunAppValueName, $"\"{exePath}\" --minimized");
+            }
+            else
+            {
+                key.DeleteValue(RunAppValueName, false);
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+}

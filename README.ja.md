@@ -1,0 +1,139 @@
+# Roy Controller Finger Smoother
+
+> [!WARNING]
+> **最初にお読みください。**
+>
+> - このプロジェクトは、すべて AI が作ったものです。私（作者）は、ソースコードを一切読んでいません。
+> - ソースコードは、すべて公開します。
+> - 私は責任を取ることができないので、自己責任で導入してください。
+> - インストーラーはおまけです。どのような危険性があるか分からないため、ソースコードを読み、[自分でビルドする](#ソースからのビルド)ことを推奨します。
+> - アップデートなどを行うつもりはありませんが、自分が愛用しているものなので、必要がある場合には更新を行います。
+
+[English README](README.md)
+
+SteamVR で使う **Steam Frame コントローラー**（コードネーム・通称「Roy」）向けの、非公式のコミュニティ製ツールです。
+コントローラーの指トラッキング（スケルタル入力）をなめらかにし、静電容量センサーの境界（トリガーとバンパーの間など）で指が飛んだり、震えたり、カクッと切り替わったりするのを抑えます。速く意図的に動かしたときは、きちんと追従します。
+
+次の2つでできています。
+
+- **SteamVR ドライバー**（`driver_roy_finger_smoother.dll`）: SteamVR の中で、手の31本のボーンを補正します。VRChat や Resonite など、どのアプリにも補正後の指が届きます。ゲームのプロセスには何も注入しません。
+- **設定アプリ**（`RoyFingerSmoother.exe`）: レトロな見た目の小さな Windows アプリです。指ごとの補正の強さを調整し、プリセットを切り替え、SteamVR と一緒に自動で起動できます。変更はすぐに反映されます。
+
+> [!IMPORTANT]
+> このプロジェクトは **Valve Corporation とは関係がなく、Valve による承認やサポートも受けていません**。
+> 「Steam」「SteamVR」「Steam Frame」「Valve」は Valve Corporation の商標です。
+> ご利用は自己責任でお願いします。このドライバーは SteamVR の内部インターフェースを利用しているため、SteamVR の更新で仕様が変わると、更新版が出るまで補正が効かなくなる（または SteamVR がドライバーを無効にする）ことがあります。
+
+## 主な機能
+
+- ボーンの回転に、適応型の 1€（One Euro）フィルターをかけます。指が止まっているときは強くなめらかにし、速く動かしたときは遅れを小さくします。
+- 入力側に、ゆっくり収束するバックラッシュ方式のデッドゾーンを入れています。境界での震えを消しつつ、指が伸びきらない・握りきらないといった数度のズレを残しません。
+- 親指・人差し指・中指・薬指・小指（と指先の IK 用「Aux」ボーン）を別々に設定できます。左右別にも、左右共通にもできます。
+- 組み込みのプリセット **強め** と **弱め** に加えて、自分のプリセットを32個まで保存できます。アプリやトレイアイコンから切り替えられます。
+- 画面は英語と日本語に対応しています（再起動せずに切り替えられます）。
+- Windows や SteamVR と一緒に自動で起動することもできます。
+
+## 動作環境
+
+- Windows 10 / 11（64ビット）
+- Steam Frame に対応した SteamVR（ドライバーは `IVRDriverInput_003` / `_004` / `_005` をフックします）
+- 設定アプリの実行には [.NET 8 デスクトップ ランタイム (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) が必要です。入っていない場合は、インストーラーが案内します。
+
+## インストール
+
+### インストーラー（おまけ。ソースからのビルドを推奨）
+
+1. [Releases](../../releases) ページから `RoyFingerSmoother-Setup-vX.Y.Z-win-x64.exe` をダウンロードします。
+2. **SteamVR を完全に終了します。**
+3. インストーラーを実行します。管理者権限は不要です。`%LOCALAPPDATA%\Programs\RoyFingerSmoother` にインストールされ、ドライバーが SteamVR に登録されます。
+4. SteamVR を起動してから、スタートメニューの **Roy Controller Finger Smoother** を開きます。
+
+実行ファイルにはコード署名をしていないため、Windows SmartScreen の「Windows によって PC が保護されました」が表示されることがあります。その場合は **詳細情報** → **実行** を押してください。
+ダウンロードしたファイルが、ここで公開しているものと同じかどうかは、同じリリースの `SHA256SUMS.txt` とハッシュ値を比べて確認できます。
+
+```powershell
+Get-FileHash .\RoyFingerSmoother-Setup-v1.0.0-win-x64.exe -Algorithm SHA256
+```
+
+アップデートするときは、SteamVR を終了してから新しいインストーラーを実行するだけです。設定とプリセットはそのまま引き継がれます。
+
+### ポータブル版（zip）
+
+1. `RoyFingerSmoother-Portable-vX.Y.Z-win-x64.zip` をダウンロードし、移動しない場所に展開します。
+2. SteamVR を終了してから、次を実行します。
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\register_driver.ps1
+   ```
+3. SteamVR を起動し、`gui\RoyFingerSmoother.exe` を実行します。
+
+削除するときは、SteamVR を終了してから `unregister_driver.ps1` を実行し、フォルダを削除します。
+
+## 使い方
+
+SteamVR が起動していてコントローラーの電源が入っていると、上部の状態表示が緑になり、**「SteamVR接続中・補正動作中」** と表示されます。
+
+- **スムージング有効**: 全体のオン・オフです。
+- **左右連動**: 両手に同じ設定を使います（オフのときは、編集する手を選びます）。
+- **プリセット**: **[標準] 強め**、**[標準] 弱め**、自分のプリセットを切り替えます。値を変えると「＊カスタム」と表示されるので、残したいときは **上書き保存** か **新規保存...** を押します。自分のプリセットは「常駐・設定」タブで管理できます。
+- 指ごとのカードには、すぐに選べる **弱 / 中 / 強** のボタンとスライダーがあります。
+
+| パラメーター | 意味 | 目安 |
+|---|---|---|
+| `minCutoff`（なめらかさ） | 止まっているときのフィルターのカットオフ [Hz] | 小さいほどなめらかだが、遅れが増える |
+| `beta`（速い動きへの追従） | 速く動かしたときにカットオフを上げる度合い | 大きいほど、速い動きの遅れが減る |
+| `deadzoneDeg`（境界の震え抑制） | 入力のデッドゾーン [度] | 止まっているのに指が震えるときは上げる |
+| `dCutoff`（速度フィルター） | 速度の推定に使うカットオフ [Hz] | 通常は 1.0 前後のままでよい |
+
+- ウィンドウの **[X]** を押すと、通知領域（タスクトレイ）に入って動き続けます。トレイアイコンを右クリックすると、プリセットの切り替えや終了ができます。アプリを終了しても、ドライバーは最後の設定で補正を続けます。
+- 「常駐・設定」タブ: 言語、自分のプリセットの管理、Windows / SteamVR と一緒に自動で起動する設定、設定フォルダを開く、初期値に戻す。
+
+設定は `%APPDATA%\RoyFingerSmoother\config.json` に保存されます。
+
+## ドライバーが読み込まれているかの確認
+
+`Steam\logs\vrserver.txt`（例: `C:\Program Files (x86)\Steam\logs\vrserver.txt`）を開き、次のような行があるかを確認してください。
+
+```
+roy_finger_smoother: [RoyFingerSmoother] Hooks installed (mask=0x7, updateSlots=...)
+roy_finger_smoother: [RoyFingerSmoother] CreateSkeletonComponent: ... side=Left ...
+```
+
+## 困ったときは
+
+| 症状 | 対処 |
+|---|---|
+| 「SteamVR未接続」のまま | SteamVR が起動しているかを確認し、`vrserver.txt`（上記）を確認してください。SteamVR の **設定 → 起動/停止 → アドオンを管理** で `roy_finger_smoother` が有効になっているかも確認してください（SteamVR はクラッシュの後にアドオンを無効にすることがあります）。 |
+| 「指入力待機中」のまま | ドライバーは読み込まれていますが、まだ手のスケルトンが届いていません。コントローラーの電源を入れて、指を動かしてください。 |
+| 左右が逆になる | まれに起こります（このドライバーが読み込まれる前に、別のドライバーがスケルトンを作った場合）。**左右連動** をオンにするか、SteamVR を再起動してください。 |
+| 設定アプリが起動しない | .NET 8 デスクトップ ランタイム (x64) をインストールしてください。 |
+| 「共有メモリにアクセスできませんでした」 | SteamVR と設定アプリを同じ権限で起動してください（両方とも通常、または両方とも管理者）。 |
+| 指の動きが遅れる | **[標準] 弱め** にするか、その指の `minCutoff` / `beta` を上げてください。 |
+| 止まっているのに指が震える | **[標準] 強め** にするか、`deadzoneDeg` を上げてください。 |
+
+**アンチチートについて:** このドライバーは SteamVR 自身のドライバー用プロセス（`vrserver.exe`）の中で動き、ゲームの中では動きません。変えるのは、SteamVR がアプリに渡す指のデータだけです。それでも、入力の加工を禁止しているゲームでは、そのルールに従ってください。
+
+## アンインストール
+
+- インストーラー版: SteamVR を終了してから、**Windows の設定 → アプリ → インストールされているアプリ → Roy Controller Finger Smoother → アンインストール** を選びます。ドライバーの登録と自動起動の設定は削除されます。設定とプリセットを削除するかは確認されます（既定は残す）。
+- ポータブル版: [ポータブル版（zip）](#ポータブル版zip) を参照してください。
+
+## ソースからのビルド
+
+必要なもの: Visual Studio 2022（「C++ によるデスクトップ開発」。CMake を含む）、.NET 8 SDK、インストーラーを作る場合は [Inno Setup 6](https://jrsoftware.org/isinfo.php)。OpenVR のヘッダー、nlohmann/json、MinHook は、CMake の構成時に自動でダウンロードされます。
+
+```powershell
+# リリース一式のビルド: ドライバー + アプリ + ポータブル zip + インストーラー + SHA256SUMS（出力先: dist\）
+powershell -ExecutionPolicy Bypass -File .\scripts\build_release.ps1
+
+# 開発時: ドライバーをビルドし、driver\build\roy_finger_smoother を SteamVR に登録する
+cmake -S driver -B driver/build -A x64
+cmake --build driver/build --config Release
+powershell -ExecutionPolicy Bypass -File .\scripts\register_driver.ps1   # 元に戻すときは unregister_driver.ps1
+dotnet run --project gui -c Release
+```
+
+ドライバーと設定アプリの内部の仕組みは [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（英語）で説明しています。
+
+## ライセンス
+
+[MIT](LICENSE)。第三者のコンポーネント（OpenVR SDK、JSON for Modern C++、MinHook）については [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。

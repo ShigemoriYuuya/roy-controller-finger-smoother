@@ -1,0 +1,20 @@
+{
+  "name": "Ultra Smooth (author's tuning)",
+  "linkLeftRight": true,
+  "left": {
+    "thumb":  { "enabled": true, "minCutoff": 1.0, "beta": 0.4, "dCutoff": 1.0, "deadzoneDeg": 0.3 },
+    "index":  { "enabled": true, "minCutoff": 0.3, "beta": 0.2, "dCutoff": 0.7, "deadzoneDeg": 0.4 },
+    "middle": { "enabled": true, "minCutoff": 0.3, "beta": 0.2, "dCutoff": 0.7, "deadzoneDeg": 0.8 },
+    "ring":   { "enabled": true, "minCutoff": 3.0, "beta": 1.2, "dCutoff": 1.0, "deadzoneDeg": 0.5 },
+    "pinky":  { "enabled": true, "minCutoff": 3.0, "beta": 1.2, "dCutoff": 1.0, "deadzoneDeg": 0.5 },
+    "aux":    { "enabled": true, "minCutoff": 2.5, "beta": 1.2, "dCutoff": 1.0, "deadzoneDeg": 0.5 }
+  },
+  "right": {
+    "thumb":  { "enabled": true, "minCutoff": 1.0, "beta": 0.4, "dCutoff": 1.0, "deadzoneDeg": 0.3 },
+    "index":  { "enabled": true, "minCutoff": 0.3, "beta": 0.2, "dCutoff": 0.7, "deadzoneDeg": 0.4 },
+    "middle": { "enabled": true, "minCutoff": 0.3, "beta": 0.2, "dCutoff": 0.7, "deadzoneDeg": 0.8 },
+    "ring":   { "enabled": true, "minCutoff": 3.0, "beta": 1.2, "dCutoff": 1.0, "deadzoneDeg": 0.5 },
+    "pinky":  { "enabled": true, "minCutoff": 3.0, "beta": 1.2, "dCutoff": 1.0, "deadzoneDeg": 0.5 },
+    "aux":    { "enabled": true, "minCutoff": 2.5, "beta": 1.2, "dCutoff": 1.0, "deadzoneDeg": 0.5 }
+  }
+}

@@ -1,0 +1,124 @@
+<!-- File: gui/Resources/Strings.en.xaml — English UI strings. Keys must match Strings.ja.xaml exactly. -->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+    <sys:String x:Key="S.AppName">Roy Controller Finger Smoother</sys:String>
+
+    <!-- Header / top bar -->
+    <sys:String x:Key="S.Header.Subtitle">~ Finger smoothing settings for Steam Frame controllers (Roy) ~</sys:String>
+    <sys:String x:Key="S.Master">Smoothing enabled</sys:String>
+    <sys:String x:Key="S.Status.Active">SteamVR connected - smoothing active ({0})</sys:String>
+    <sys:String x:Key="S.Status.Waiting">SteamVR connected - waiting for finger input ({0})</sys:String>
+    <sys:String x:Key="S.Status.Disconnected">SteamVR not connected (waiting)</sys:String>
+    <sys:String x:Key="S.Link">Link left/right</sys:String>
+    <sys:String x:Key="S.Hand.Left">Left (L)</sys:String>
+    <sys:String x:Key="S.Hand.Right">Right (R)</sys:String>
+    <sys:String x:Key="S.Preset.Label">Preset:</sys:String>
+    <sys:String x:Key="S.Preset.Overwrite">Overwrite</sys:String>
+    <sys:String x:Key="S.Preset.SaveNew">Save as new...</sys:String>
+
+    <!-- Footer -->
+    <sys:String x:Key="S.Footer.Save">Save settings to JSON</sys:String>
+    <sys:String x:Key="S.Footer.Saved">Saved ✓</sys:String>
+    <sys:String x:Key="S.Footer.SaveFailed">Save failed (please retry)</sys:String>
+    <sys:String x:Key="S.Footer.Note">* The [X] button minimizes to the notification area at the bottom right of the taskbar (right-click the tray icon to quit).</sys:String>
+
+    <!-- Tabs -->
+    <sys:String x:Key="S.Tab.Primary">Index / Middle (main)</sys:String>
+    <sys:String x:Key="S.Tab.Secondary">Other fingers (thumb, ring, pinky, aux)</sys:String>
+    <sys:String x:Key="S.Tab.Settings">Settings</sys:String>
+
+    <!-- Settings tab -->
+    <sys:String x:Key="S.Manage.Header">User presets</sys:String>
+    <sys:String x:Key="S.Manage.Note">* Built-in presets (Strong / Weak) cannot be changed or deleted. Up to 32 presets can be saved.</sys:String>
+    <sys:String x:Key="S.Manage.Apply">Apply</sys:String>
+    <sys:String x:Key="S.Manage.Overwrite">Overwrite with current</sys:String>
+    <sys:String x:Key="S.Manage.Rename">Rename...</sys:String>
+    <sys:String x:Key="S.Manage.Duplicate">Duplicate</sys:String>
+    <sys:String x:Key="S.Manage.Up">▲ Up</sys:String>
+    <sys:String x:Key="S.Manage.Down">▼ Down</sys:String>
+    <sys:String x:Key="S.Manage.Delete">Delete</sys:String>
+    <sys:String x:Key="S.Startup.Header">Auto start / maintenance</sys:String>
+    <sys:String x:Key="S.Startup.Windows">Start minimized in the notification area when Windows starts</sys:String>
+    <sys:String x:Key="S.Startup.SteamVr">Start automatically with SteamVR (minimized)</sys:String>
+    <sys:String x:Key="S.Startup.Note">* Same as SteamVR "Settings > Startup / Shutdown > Choose startup overlay apps".</sys:String>
+    <sys:String x:Key="S.OpenFolder">Open settings folder</sys:String>
+    <sys:String x:Key="S.Reset">Reset to defaults</sys:String>
+
+    <!-- Finger cards -->
+    <sys:String x:Key="S.Finger.Index.Title">Index finger</sys:String>
+    <sys:String x:Key="S.Finger.Index.Desc">Smooths the stepped jumps around the trigger / bumper boundary</sys:String>
+    <sys:String x:Key="S.Finger.Middle.Title">Middle finger</sys:String>
+    <sys:String x:Key="S.Finger.Middle.Desc">Smooths the sensitive response around the grip trigger</sys:String>
+    <sys:String x:Key="S.Finger.Thumb.Title">Thumb</sys:String>
+    <sys:String x:Key="S.Finger.Thumb.Desc">Light smoothing for button and stick operation</sys:String>
+    <sys:String x:Key="S.Finger.Ring.Title">Ring finger</sys:String>
+    <sys:String x:Key="S.Finger.Ring.Desc">Smoothing while gripping</sys:String>
+    <sys:String x:Key="S.Finger.Pinky.Title">Pinky</sys:String>
+    <sys:String x:Key="S.Finger.Pinky.Desc">Smoothing while gripping</sys:String>
+    <sys:String x:Key="S.Finger.Aux.Title">Aux bones</sys:String>
+    <sys:String x:Key="S.Finger.Aux.Desc">IK bones at each fingertip. When ON, they are smoothed with the same settings as the matching finger (thumb to pinky).</sys:String>
+    <sys:String x:Key="S.Card.ThisFingerOnly">This finger only:</sys:String>
+    <sys:String x:Key="S.Card.Weak">Weak</sys:String>
+    <sys:String x:Key="S.Card.Medium">Mid</sys:String>
+    <sys:String x:Key="S.Card.Strong">Strong</sys:String>
+    <sys:String x:Key="S.Card.MinCutoff">Smoothness (minCutoff) - lower is smoother</sys:String>
+    <sys:String x:Key="S.Card.Beta">Fast-motion tracking (beta) - higher is lower latency</sys:String>
+    <sys:String x:Key="S.Card.Deadzone">Boundary jitter suppression (deadzoneDeg) [deg]</sys:String>
+    <sys:String x:Key="S.Card.DCutoff">Speed filter (dCutoff) - usually 1.0</sys:String>
+    <sys:String x:Key="S.Card.Advanced">Advanced parameters</sys:String>
+
+    <!-- Tray menu -->
+    <sys:String x:Key="S.Tray.Open">Open settings window</sys:String>
+    <sys:String x:Key="S.Tray.Presets">Switch preset</sys:String>
+    <sys:String x:Key="S.Tray.Exit">Exit</sys:String>
+
+    <!-- Presets -->
+    <sys:String x:Key="S.Preset.Strong">[Built-in] Strong</sys:String>
+    <sys:String x:Key="S.Preset.Weak">[Built-in] Weak</sys:String>
+    <sys:String x:Key="S.Preset.CustomEditing">* Custom (editing {0})</sys:String>
+    <sys:String x:Key="S.Preset.CustomUnsaved">* Custom (unsaved)</sys:String>
+    <sys:String x:Key="S.Preset.DefaultName">My Preset {0}</sys:String>
+    <sys:String x:Key="S.Preset.LegacyName">Previous Settings</sys:String>
+    <sys:String x:Key="S.Name.Empty">Please enter a preset name.</sys:String>
+    <sys:String x:Key="S.Name.TooLong">The preset name must be {0} characters or less.</sys:String>
+    <sys:String x:Key="S.Name.Control">The preset name cannot contain control characters.</sys:String>
+    <sys:String x:Key="S.Name.Reserved">Names starting with "{0}" cannot be used (reserved for built-in presets).</sys:String>
+    <sys:String x:Key="S.Name.Duplicate">A preset with the same name already exists. Please choose a different name.</sys:String>
+
+    <!-- Name dialog -->
+    <sys:String x:Key="S.Dialog.SaveTitle">Save preset</sys:String>
+    <sys:String x:Key="S.Dialog.RenameTitle">Rename preset</sys:String>
+    <sys:String x:Key="S.Dialog.Prompt">Enter a preset name (up to {0} characters):</sys:String>
+    <sys:String x:Key="S.Dialog.Ok">OK</sys:String>
+    <sys:String x:Key="S.Dialog.Cancel">Cancel</sys:String>
+
+    <!-- Messages -->
+    <sys:String x:Key="S.Msg.AlreadyRunning">Roy Controller Finger Smoother is already running (check the notification area at the bottom right of the taskbar).</sys:String>
+    <sys:String x:Key="S.Msg.ShmAccessDenied">Could not access the shared memory used to talk to SteamVR.&#10;&#10;SteamVR and Roy Controller Finger Smoother may be running with different privileges.&#10;Please run both with the same privileges (both normal, or both as administrator).</sys:String>
+    <sys:String x:Key="S.Msg.ShmInitFailed">Failed to initialize shared memory.&#10;&#10;{0}</sys:String>
+    <sys:String x:Key="S.Msg.ResetTitle">Reset to defaults</sys:String>
+    <sys:String x:Key="S.Msg.ResetConfirm">Reset the current values to "{0}"?&#10;&#10;* Saved user presets will not be deleted.</sys:String>
+    <sys:String x:Key="S.Msg.SaveFailed">Failed to save the settings file. Please try again.&#10;{0}</sys:String>
+    <sys:String x:Key="S.Msg.PresetLimit">You can save up to {0} user presets.&#10;Delete presets you no longer need, or overwrite an existing one.</sys:String>
+    <sys:String x:Key="S.Msg.OverwriteExisting">"{0}" already exists. Overwrite it with the current values?</sys:String>
+    <sys:String x:Key="S.Msg.OverwriteTitle">Overwrite preset</sys:String>
+    <sys:String x:Key="S.Msg.OverwriteConfirm">Overwrite "{0}" with the current values?</sys:String>
+    <sys:String x:Key="S.Msg.DeleteTitle">Delete preset</sys:String>
+    <sys:String x:Key="S.Msg.DeleteConfirm">Delete "{0}"? This cannot be undone.&#10;(The current finger settings will not change.)</sys:String>
+    <sys:String x:Key="S.Msg.OpenFolderFailed">Could not open the settings folder.&#10;{0}</sys:String>
+    <sys:String x:Key="S.Msg.AutoStartFailed">Failed to change the Windows auto start setting.</sys:String>
+    <sys:String x:Key="S.Msg.SteamVrStartupFailed">Failed to change the SteamVR auto start setting.</sys:String>
+    <sys:String x:Key="S.Msg.RunKeyOpenFailed">Could not open the registry key for auto start.</sys:String>
+    <sys:String x:Key="S.Msg.DotnetRun">Auto start cannot be registered when launched via "dotnet run". Please use the built RoyFingerSmoother.exe.</sys:String>
+
+    <!-- SteamVR auto start -->
+    <sys:String x:Key="S.Svr.NoRuntime">Could not find the SteamVR installation (openvr_api.dll). Please start SteamVR once and try again.</sys:String>
+    <sys:String x:Key="S.Svr.ConnectFailed">Could not connect to SteamVR ({0}). Please try again with SteamVR running.</sys:String>
+    <sys:String x:Key="S.Svr.NoInterface">Could not get IVRApplications ({0}).</sys:String>
+    <sys:String x:Key="S.Svr.AddFailed">Failed to register the app with SteamVR (EVRApplicationError={0}).</sys:String>
+    <sys:String x:Key="S.Svr.SetFailed">Failed to set auto start (EVRApplicationError={0}).</sys:String>
+    <sys:String x:Key="S.Svr.NotEnabled">Auto start was set, but SteamVR did not enable it.</sys:String>
+    <sys:String x:Key="S.Svr.DisableFailed">Failed to disable auto start (it is still enabled in SteamVR).</sys:String>
+    <sys:String x:Key="S.Svr.ManifestWriteFailed">Could not write the manifest file. {0}</sys:String>
+</ResourceDictionary>

@@ -1,0 +1,124 @@
+<!-- File: gui/Resources/Strings.ja.xaml — 日本語の UI 文字列。キーは Strings.en.xaml と完全に一致させること。 -->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+    <sys:String x:Key="S.AppName">Roy Controller Finger Smoother</sys:String>
+
+    <!-- 見出し / 上部バー -->
+    <sys:String x:Key="S.Header.Subtitle">～ Steam Frame コントローラー（Roy）指スムージング設定ページ ～</sys:String>
+    <sys:String x:Key="S.Master">スムージング有効</sys:String>
+    <sys:String x:Key="S.Status.Active">SteamVR接続中・補正動作中 ({0})</sys:String>
+    <sys:String x:Key="S.Status.Waiting">SteamVR接続中・指入力待機中 ({0})</sys:String>
+    <sys:String x:Key="S.Status.Disconnected">SteamVR未接続（待機中）</sys:String>
+    <sys:String x:Key="S.Link">左右連動</sys:String>
+    <sys:String x:Key="S.Hand.Left">左手 (L)</sys:String>
+    <sys:String x:Key="S.Hand.Right">右手 (R)</sys:String>
+    <sys:String x:Key="S.Preset.Label">プリセット：</sys:String>
+    <sys:String x:Key="S.Preset.Overwrite">上書き保存</sys:String>
+    <sys:String x:Key="S.Preset.SaveNew">新規保存...</sys:String>
+
+    <!-- フッター -->
+    <sys:String x:Key="S.Footer.Save">設定をJSONへ保存</sys:String>
+    <sys:String x:Key="S.Footer.Saved">保存しました ✓</sys:String>
+    <sys:String x:Key="S.Footer.SaveFailed">保存失敗（再試行してください）</sys:String>
+    <sys:String x:Key="S.Footer.Note">※「×」ボタンでタスクバー右下の通知領域へ最小化常駐します（完全終了はトレイを右クリック）</sys:String>
+
+    <!-- タブ -->
+    <sys:String x:Key="S.Tab.Primary">人差し指・中指（メイン）</sys:String>
+    <sys:String x:Key="S.Tab.Secondary">その他の指（親指・薬指・小指・補助）</sys:String>
+    <sys:String x:Key="S.Tab.Settings">常駐・設定</sys:String>
+
+    <!-- 常駐・設定タブ -->
+    <sys:String x:Key="S.Manage.Header">ユーザープリセット管理</sys:String>
+    <sys:String x:Key="S.Manage.Note">※ [標準] プリセット（強め・弱め）は変更・削除できません。最大32件まで保存できます。</sys:String>
+    <sys:String x:Key="S.Manage.Apply">この設定を適用</sys:String>
+    <sys:String x:Key="S.Manage.Overwrite">現在の値で上書き</sys:String>
+    <sys:String x:Key="S.Manage.Rename">名前の変更...</sys:String>
+    <sys:String x:Key="S.Manage.Duplicate">複製</sys:String>
+    <sys:String x:Key="S.Manage.Up">▲ 上へ</sys:String>
+    <sys:String x:Key="S.Manage.Down">▼ 下へ</sys:String>
+    <sys:String x:Key="S.Manage.Delete">削除</sys:String>
+    <sys:String x:Key="S.Startup.Header">自動起動・メンテナンス</sys:String>
+    <sys:String x:Key="S.Startup.Windows">Windows起動時にタスクバー通知領域へ最小化して自動起動する</sys:String>
+    <sys:String x:Key="S.Startup.SteamVr">SteamVR 起動時に自動で起動する（最小化して常駐）</sys:String>
+    <sys:String x:Key="S.Startup.Note">※ SteamVR の「設定 → スタートアップ / シャットダウン → 起動時のオーバーレイアプリを選択」と同じ設定です。</sys:String>
+    <sys:String x:Key="S.OpenFolder">設定フォルダを開く</sys:String>
+    <sys:String x:Key="S.Reset">初期値へリセット</sys:String>
+
+    <!-- 指カード -->
+    <sys:String x:Key="S.Finger.Index.Title">人差し指 (Index)</sys:String>
+    <sys:String x:Key="S.Finger.Index.Desc">トリガー / バンパー境界の段階的な飛びを重点補正</sys:String>
+    <sys:String x:Key="S.Finger.Middle.Title">中指 (Middle)</sys:String>
+    <sys:String x:Key="S.Finger.Middle.Desc">グリップトリガー付近のシビアな反応を重点補正</sys:String>
+    <sys:String x:Key="S.Finger.Thumb.Title">親指 (Thumb)</sys:String>
+    <sys:String x:Key="S.Finger.Thumb.Desc">ボタン・スティック操作時の軽い平滑化</sys:String>
+    <sys:String x:Key="S.Finger.Ring.Title">薬指 (Ring)</sys:String>
+    <sys:String x:Key="S.Finger.Ring.Desc">グリップ連動時の平滑化</sys:String>
+    <sys:String x:Key="S.Finger.Pinky.Title">小指 (Pinky)</sys:String>
+    <sys:String x:Key="S.Finger.Pinky.Desc">グリップ連動時の平滑化</sys:String>
+    <sys:String x:Key="S.Finger.Aux.Title">補助ボーン (Aux)</sys:String>
+    <sys:String x:Key="S.Finger.Aux.Desc">各指の先端に対応するIK用ボーン。ONのときは対応する指（親指〜小指）と同じ設定で平滑化します</sys:String>
+    <sys:String x:Key="S.Card.ThisFingerOnly">この指だけ：</sys:String>
+    <sys:String x:Key="S.Card.Weak">弱</sys:String>
+    <sys:String x:Key="S.Card.Medium">中</sys:String>
+    <sys:String x:Key="S.Card.Strong">強</sys:String>
+    <sys:String x:Key="S.Card.MinCutoff">滑らかさ (minCutoff) — 低いほど滑らか</sys:String>
+    <sys:String x:Key="S.Card.Beta">素早い動きへの追従 (beta) — 高いほど低遅延</sys:String>
+    <sys:String x:Key="S.Card.Deadzone">境界の震え防止 (deadzoneDeg) [度]</sys:String>
+    <sys:String x:Key="S.Card.DCutoff">速度フィルタ (dCutoff) — 通常 1.0</sys:String>
+    <sys:String x:Key="S.Card.Advanced">詳細パラメータ</sys:String>
+
+    <!-- トレイメニュー -->
+    <sys:String x:Key="S.Tray.Open">設定ウィンドウを開く</sys:String>
+    <sys:String x:Key="S.Tray.Presets">プリセット切替</sys:String>
+    <sys:String x:Key="S.Tray.Exit">終了</sys:String>
+
+    <!-- プリセット -->
+    <sys:String x:Key="S.Preset.Strong">[標準] 強め</sys:String>
+    <sys:String x:Key="S.Preset.Weak">[標準] 弱め</sys:String>
+    <sys:String x:Key="S.Preset.CustomEditing">＊カスタム（{0} を編集中）</sys:String>
+    <sys:String x:Key="S.Preset.CustomUnsaved">＊カスタム（未保存）</sys:String>
+    <sys:String x:Key="S.Preset.DefaultName">マイプリセット {0}</sys:String>
+    <sys:String x:Key="S.Preset.LegacyName">従来の設定</sys:String>
+    <sys:String x:Key="S.Name.Empty">プリセット名を入力してください。</sys:String>
+    <sys:String x:Key="S.Name.TooLong">プリセット名は{0}文字以内にしてください。</sys:String>
+    <sys:String x:Key="S.Name.Control">プリセット名に制御文字は使えません。</sys:String>
+    <sys:String x:Key="S.Name.Reserved">「{0}」で始まる名前は使えません（組み込みプリセット用です）。</sys:String>
+    <sys:String x:Key="S.Name.Duplicate">同じ名前のプリセットがすでにあります。別の名前にしてください。</sys:String>
+
+    <!-- 名前入力ダイアログ -->
+    <sys:String x:Key="S.Dialog.SaveTitle">プリセットの保存</sys:String>
+    <sys:String x:Key="S.Dialog.RenameTitle">プリセット名の変更</sys:String>
+    <sys:String x:Key="S.Dialog.Prompt">プリセット名を入力してください（最大{0}文字）：</sys:String>
+    <sys:String x:Key="S.Dialog.Ok">OK</sys:String>
+    <sys:String x:Key="S.Dialog.Cancel">キャンセル</sys:String>
+
+    <!-- メッセージ -->
+    <sys:String x:Key="S.Msg.AlreadyRunning">Roy Controller Finger Smoother はすでに起動しています（タスクバー右下の通知領域を確認してください）。</sys:String>
+    <sys:String x:Key="S.Msg.ShmAccessDenied">SteamVR との共有メモリにアクセスできませんでした。&#10;&#10;SteamVR と Roy Controller Finger Smoother の実行権限が異なる可能性があります。&#10;両方を同じ権限（どちらも通常権限、またはどちらも管理者）で起動してください。</sys:String>
+    <sys:String x:Key="S.Msg.ShmInitFailed">共有メモリの初期化に失敗しました。&#10;&#10;{0}</sys:String>
+    <sys:String x:Key="S.Msg.ResetTitle">初期値へリセット</sys:String>
+    <sys:String x:Key="S.Msg.ResetConfirm">現在の設定値を「{0}」に戻します。よろしいですか？&#10;&#10;※ 保存済みのユーザープリセットは削除されません。</sys:String>
+    <sys:String x:Key="S.Msg.SaveFailed">設定ファイルへの保存に失敗しました。もう一度お試しください。&#10;{0}</sys:String>
+    <sys:String x:Key="S.Msg.PresetLimit">ユーザープリセットは最大{0}件までです。&#10;不要なプリセットを削除するか、既存のプリセットに上書き保存してください。</sys:String>
+    <sys:String x:Key="S.Msg.OverwriteExisting">「{0}」はすでにあります。現在の値で上書きしますか？</sys:String>
+    <sys:String x:Key="S.Msg.OverwriteTitle">プリセットの上書き</sys:String>
+    <sys:String x:Key="S.Msg.OverwriteConfirm">「{0}」を現在の値で上書きします。よろしいですか？</sys:String>
+    <sys:String x:Key="S.Msg.DeleteTitle">プリセットの削除</sys:String>
+    <sys:String x:Key="S.Msg.DeleteConfirm">「{0}」を削除します。元に戻せません。よろしいですか？&#10;（現在の指の設定値は変わりません）</sys:String>
+    <sys:String x:Key="S.Msg.OpenFolderFailed">設定フォルダを開けませんでした。&#10;{0}</sys:String>
+    <sys:String x:Key="S.Msg.AutoStartFailed">自動起動の設定に失敗しました。</sys:String>
+    <sys:String x:Key="S.Msg.SteamVrStartupFailed">SteamVR の自動起動の設定に失敗しました。</sys:String>
+    <sys:String x:Key="S.Msg.RunKeyOpenFailed">自動起動用のレジストリキーを開けませんでした。</sys:String>
+    <sys:String x:Key="S.Msg.DotnetRun">dotnet run 経由の起動では自動起動を登録できません。ビルド済みの RoyFingerSmoother.exe から設定してください。</sys:String>
+
+    <!-- SteamVR 自動起動 -->
+    <sys:String x:Key="S.Svr.NoRuntime">SteamVR のインストール先（openvr_api.dll）が見つかりませんでした。SteamVR を一度起動してから再試行してください。</sys:String>
+    <sys:String x:Key="S.Svr.ConnectFailed">SteamVR に接続できませんでした（{0}）。SteamVR を起動した状態で再試行してください。</sys:String>
+    <sys:String x:Key="S.Svr.NoInterface">IVRApplications を取得できませんでした（{0}）。</sys:String>
+    <sys:String x:Key="S.Svr.AddFailed">SteamVR へのアプリ登録に失敗しました（EVRApplicationError={0}）。</sys:String>
+    <sys:String x:Key="S.Svr.SetFailed">自動起動の設定に失敗しました（EVRApplicationError={0}）。</sys:String>
+    <sys:String x:Key="S.Svr.NotEnabled">自動起動を設定しましたが、SteamVR 側で有効になりませんでした。</sys:String>
+    <sys:String x:Key="S.Svr.DisableFailed">自動起動の解除に失敗しました（SteamVR 側でまだ有効になっています）。</sys:String>
+    <sys:String x:Key="S.Svr.ManifestWriteFailed">manifest ファイルを書き込めませんでした。{0}</sys:String>
+</ResourceDictionary>
