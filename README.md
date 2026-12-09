@@ -17,6 +17,8 @@ It smooths the finger tracking (skeletal input) of the controllers, so that fing
 jump, jitter or snap at the capacitive sensor boundaries (for example around the trigger and
 bumper), while still following fast, deliberate movements.
 
+**Comparison video (smoothing off / on):** [watch on X](https://x.com/Shigeta_morio/status/2130337025861767654)
+
 It consists of two parts:
 
 - **SteamVR driver** (`driver_roy_finger_smoother.dll`): filters the 31 hand bones inside SteamVR,
