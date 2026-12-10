@@ -41,6 +41,22 @@ public partial class MainWindow : Window
     private bool _isExplicitExit;
     private bool _cleanedUp;
 
+    /// <summary>
+    /// config.json could not be read: the defaults on screen must never be written over the user's file.
+    /// Nothing is saved and nothing is sent to the driver until the user changes a value on purpose.
+    /// </summary>
+    private bool _isProtectedMode;
+    /// <summary>The values changed since the last successful save (also true while a debounced save is pending).</summary>
+    private bool _hasUnsavedChanges;
+    /// <summary>Result of the start-up load that still has to be shown to the user (protected mode or a broken file).</summary>
+    private ConfigLoadResult? _pendingLoadNotice;
+    private int _protectedRecheckTicks;
+    /// <summary>
+    /// The start-up warning is open. The quiet re-check is paused meanwhile, so the app cannot silently start
+    /// saving while the dialog still says "Continue without saving" (the dialog has its own Retry button).
+    /// </summary>
+    private bool _isProblemDialogOpen;
+
     private uint _lastHeartbeat;
     private uint _lastSkeletonHits;
     private int _currentIconState = -1;
@@ -59,7 +75,14 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
-        _config = ConfigStorage.Load();
+        var load = ConfigStorage.Load();
+        _config = load.Model;
+        _isProtectedMode = load.Status == ConfigLoadStatus.Unreadable;
+        ConfigStorage.WritesBlocked = _isProtectedMode;
+        if (load.Status is ConfigLoadStatus.Unreadable or ConfigLoadStatus.Corrupt)
+        {
+            _pendingLoadNotice = load;
+        }
         _shm = shm;
         Loc.Apply(_config.Language);
 
@@ -146,7 +169,7 @@ public partial class MainWindow : Window
         {
             _saveDebounceTimer.Stop();
             // 失敗しても共有メモリへの反映は済んでいるため、次回変更時の再保存に任せる
-            if (!ConfigStorage.TrySave(_config, out string? err))
+            if (!TrySaveConfig(out string? err))
             {
                 Debug.WriteLine($"[RoyFingerSmoother] Debounced save failed: {err}");
             }
@@ -176,7 +199,16 @@ public partial class MainWindow : Window
         RebuildUserPresetList(null);
         RebuildTrayPresetMenu();
         Loc.LanguageChanged += OnLanguageChanged;
-        _shm.PushConfig(_config);
+        ApplyProtectedModeUi();
+        // In protected mode the driver keeps the values it read from config.json itself; the defaults shown here are not sent.
+        if (!_isProtectedMode)
+        {
+            _shm.PushConfig(_config);
+        }
+
+        // The first time the window is really shown (right away, or later from the tray when started with --minimized),
+        // tell the user about a load problem. A modal dialog at a hidden start-up would block the app and be invisible in VR.
+        ContentRendered += (_, _) => Dispatcher.BeginInvoke(ShowPendingLoadNotice, DispatcherPriority.Background);
 
         if (startMinimized)
         {
@@ -223,13 +255,135 @@ public partial class MainWindow : Window
 
     private void PushAndScheduleSave()
     {
+        // Also in protected mode: the user changed a value on purpose, so it is applied for this session (but never saved).
         _shm.PushConfig(_config);
+        ScheduleSave();
+    }
+
+    private void ScheduleSave()
+    {
+        _hasUnsavedChanges = true;
         _saveDebounceTimer.Stop();
-        _saveDebounceTimer.Start();
+        if (!_isProtectedMode)
+        {
+            _saveDebounceTimer.Start();
+        }
+    }
+
+    /// <summary>The only way the window writes config.json. Refuses in protected mode.</summary>
+    private bool TrySaveConfig(out string? error)
+    {
+        if (_isProtectedMode)
+        {
+            error = Loc.Get("S.Protected.Banner");
+            return false;
+        }
+        if (!ConfigStorage.TrySave(_config, out error))
+        {
+            // Remember it, so the exit path tries again (also for preset edits that did not go through ScheduleSave).
+            _hasUnsavedChanges = true;
+            return false;
+        }
+        _hasUnsavedChanges = false;
+        return true;
+    }
+
+    // -------------------------------------------------------------------------
+    // Protected mode (config.json could not be read)
+    // -------------------------------------------------------------------------
+
+    private void ApplyProtectedModeUi()
+    {
+        ProtectedBanner.Visibility = _isProtectedMode ? Visibility.Visible : Visibility.Collapsed;
+        SaveButton.SetResourceReference(ContentProperty, _isProtectedMode ? "S.Footer.Reload" : "S.Footer.Save");
+        SaveNewPresetButton.IsEnabled = !_isProtectedMode;
+        ResetButton.IsEnabled = !_isProtectedMode;
+        _presetUiSignature = "";
+        RefreshPresetUi();
+        UpdateManageButtons();
+    }
+
+    /// <summary>Tries to read config.json again; on success leaves protected mode and shows the real settings.</summary>
+    private bool TryLeaveProtectedMode(bool retry)
+    {
+        if (!_isProtectedMode) return true;
+        var load = ConfigStorage.Load(retry);
+        if (load.Status == ConfigLoadStatus.Unreadable) return false;
+
+        ConfigStorage.Log($"Protected mode ended ({load.Status}).");
+        _config = load.Model;
+        _isProtectedMode = false;
+        ConfigStorage.WritesBlocked = false;
+        _hasUnsavedChanges = false;
+        _pendingLoadNotice = load.Status == ConfigLoadStatus.Corrupt ? load : null;
+
+        Loc.Apply(_config.Language);
+        _suppressUiEvents = true;
+        HandSelectorCombo.SelectedIndex = 0;
+        _suppressUiEvents = false;
+        SyncUiFromConfig();
+        SyncLanguageCombo();
+        RebuildUserPresetList(null);
+        RebuildTrayPresetMenu();
+        ApplyProtectedModeUi();
+        _shm.PushConfig(_config);
+        if (_pendingLoadNotice != null && IsVisible)
+        {
+            Dispatcher.BeginInvoke(ShowPendingLoadNotice, DispatcherPriority.Background);
+        }
+        return true;
+    }
+
+    private void ShowPendingLoadNotice()
+    {
+        var notice = _pendingLoadNotice;
+        if (notice == null || !IsVisible || _cleanedUp) return;
+        _pendingLoadNotice = null;
+
+        if (notice.Status == ConfigLoadStatus.Corrupt)
+        {
+            MessageBox.Show(this, Loc.Format("S.Msg.CorruptBackedUp", notice.BackupFileName, notice.Error),
+                Loc.Get("S.AppName"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        if (!_isProtectedMode) return;  // already recovered in the background
+        _isProblemDialogOpen = true;
+        try
+        {
+            while (true)
+            {
+                var dialog = new ConfigProblemDialog(this, notice.Error);
+                dialog.ShowDialog();
+                switch (dialog.Choice)
+                {
+                    case ConfigProblemChoice.Retry:
+                        if (TryLeaveProtectedMode(retry: true)) return;
+                        continue;
+                    case ConfigProblemChoice.Exit:
+                        ExitApplication();
+                        return;
+                    default:
+                        return;  // keep running in protected mode
+                }
+            }
+        }
+        finally
+        {
+            _isProblemDialogOpen = false;
+        }
     }
 
     private void PollDriverStatus()
     {
+        // In protected mode, quietly check again about every 3 s (single attempt, no waiting).
+        // Not after the user changed values here, so their temporary values are not replaced under their hands.
+        if (_isProtectedMode && !_isProblemDialogOpen && !_hasUnsavedChanges && ++_protectedRecheckTicks >= 4)
+        {
+            _protectedRecheckTicks = 0;
+            TryLeaveProtectedMode(retry: false);
+        }
+
         var status = _shm.ReadDriverStatus();
         bool driverAlive = status.DriverHeartbeat != _lastHeartbeat;
         bool receivingFingers = status.SkeletonHookHits != _lastSkeletonHits;
@@ -299,8 +453,7 @@ public partial class MainWindow : Window
         if (LanguageCombo.SelectedItem is not ComboBoxItem { Tag: string tag } || tag == _config.Language) return;
         _config.Language = tag;
         Loc.Apply(tag);
-        _saveDebounceTimer.Stop();
-        _saveDebounceTimer.Start();
+        ScheduleSave();
     }
 
     /// <summary>XAML follows automatically via DynamicResource; refresh the texts that code sets directly.</summary>
@@ -362,6 +515,10 @@ public partial class MainWindow : Window
 
     public void ShowAndActivate()
     {
+        if (_isProtectedMode && !_isProblemDialogOpen && !_hasUnsavedChanges)
+        {
+            TryLeaveProtectedMode(retry: false);
+        }
         SyncStartupChecks();
         Show();
         WindowState = WindowState.Normal;
@@ -383,7 +540,12 @@ public partial class MainWindow : Window
         Application.Current.SessionEnding -= OnSessionEnding;
         Loc.LanguageChanged -= OnLanguageChanged;
 
-        ConfigStorage.TrySave(_config, out _);
+        // Only write when something changed (a pending debounced save or an earlier failed save).
+        // Exiting without changes never touches config.json; protected mode never writes at all.
+        if (_hasUnsavedChanges && !_isProtectedMode)
+        {
+            TrySaveConfig(out _);
+        }
 
         _trayIcon.Visible = false;
         var icon = _trayIcon.Icon;
@@ -462,9 +624,20 @@ public partial class MainWindow : Window
 
     private void OnSaveClick(object sender, RoutedEventArgs e)
     {
+        if (_isProtectedMode)
+        {
+            // In protected mode this button reloads config.json instead of saving.
+            if (!TryLeaveProtectedMode(retry: true))
+            {
+                MessageBox.Show(this, Loc.Get("S.Msg.ReloadFailed"),
+                    Loc.Get("S.AppName"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            return;
+        }
+
         _saveDebounceTimer.Stop();
         _shm.PushConfig(_config);
-        bool ok = ConfigStorage.TrySave(_config, out string? err);
+        bool ok = TrySaveConfig(out string? err);
         SaveButton.Content = Loc.Get(ok ? "S.Footer.Saved" : "S.Footer.SaveFailed");
         if (!ok)
         {
@@ -510,7 +683,7 @@ public partial class MainWindow : Window
     {
         bool dirty = IsPresetDirty();
         string? editingUser = ActivePreset != null ? PresetCatalog.UserNameFromId(_config.ActivePresetId) : null;
-        OverwritePresetButton.IsEnabled = dirty && editingUser != null;
+        OverwritePresetButton.IsEnabled = dirty && editingUser != null && !_isProtectedMode;
 
         string signature = string.Join("|",
             dirty ? "1" : "0",
@@ -634,7 +807,7 @@ public partial class MainWindow : Window
     private void SavePresetChangesNow()
     {
         _saveDebounceTimer.Stop();
-        if (!ConfigStorage.TrySave(_config, out string? err))
+        if (!TrySaveConfig(out string? err))
         {
             MessageBox.Show(this, Loc.Format("S.Msg.SaveFailed", err),
                 Loc.Get("S.AppName"), MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -720,13 +893,15 @@ public partial class MainWindow : Window
     {
         int index = UserPresetListBox.SelectedIndex;
         bool has = index >= 0 && index < _config.Presets.Count;
+        // Preset edits are only kept in config.json, so they are not offered in protected mode.
+        bool canEdit = has && !_isProtectedMode;
         PresetApplyButton.IsEnabled = has;
-        PresetOverwriteButton.IsEnabled = has;
-        PresetRenameButton.IsEnabled = has;
-        PresetDuplicateButton.IsEnabled = has;
-        PresetDeleteButton.IsEnabled = has;
-        PresetUpButton.IsEnabled = has && index > 0;
-        PresetDownButton.IsEnabled = has && index < _config.Presets.Count - 1;
+        PresetOverwriteButton.IsEnabled = canEdit;
+        PresetRenameButton.IsEnabled = canEdit;
+        PresetDuplicateButton.IsEnabled = canEdit;
+        PresetDeleteButton.IsEnabled = canEdit;
+        PresetUpButton.IsEnabled = canEdit && index > 0;
+        PresetDownButton.IsEnabled = canEdit && index < _config.Presets.Count - 1;
     }
 
     private void OnUserPresetListSelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateManageButtons();
@@ -826,7 +1001,12 @@ public partial class MainWindow : Window
 
     private void OnOpenConfigFolderClick(object sender, RoutedEventArgs e)
     {
-        ConfigStorage.TrySave(_config, out _);
+        // Flush only real pending changes; never in protected mode (the user may be checking that config.json is intact).
+        if (_hasUnsavedChanges && !_isProtectedMode)
+        {
+            _saveDebounceTimer.Stop();
+            TrySaveConfig(out _);
+        }
         try
         {
             System.IO.Directory.CreateDirectory(ConfigStorage.ConfigDirectory);

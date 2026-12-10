@@ -121,4 +121,15 @@
     <sys:String x:Key="S.Svr.NotEnabled">Auto start was set, but SteamVR did not enable it.</sys:String>
     <sys:String x:Key="S.Svr.DisableFailed">Failed to disable auto start (it is still enabled in SteamVR).</sys:String>
     <sys:String x:Key="S.Svr.ManifestWriteFailed">Could not write the manifest file. {0}</sys:String>
+
+    <!-- Protected mode (config.json could not be read) -->
+    <sys:String x:Key="S.Protected.Banner">config.json could not be read. To protect your saved presets, nothing is saved (protected mode). The driver keeps the values from the file.</sys:String>
+    <sys:String x:Key="S.Footer.Reload">Reload settings file</sys:String>
+    <sys:String x:Key="S.ConfigError.Title">Cannot read the settings file</sys:String>
+    <sys:String x:Key="S.ConfigError.Message">The settings file (config.json) exists but could not be read. Another program (for example antivirus software) may be using it.&#10;&#10;To protect your saved presets, the app will not overwrite the file. If you continue, the default values are shown and nothing you change is saved; SteamVR keeps using the values from the file.</sys:String>
+    <sys:String x:Key="S.ConfigError.Retry">Retry</sys:String>
+    <sys:String x:Key="S.ConfigError.Continue">Continue without saving</sys:String>
+    <sys:String x:Key="S.ConfigError.Exit">Exit</sys:String>
+    <sys:String x:Key="S.Msg.CorruptBackedUp">The settings file was damaged and could not be read. It was copied to {0} in the settings folder, and the app started with the default values.&#10;{1}</sys:String>
+    <sys:String x:Key="S.Msg.ReloadFailed">The settings file still cannot be read. Nothing has been saved. Please try again later.</sys:String>
 </ResourceDictionary>

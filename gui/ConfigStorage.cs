@@ -365,6 +365,24 @@ public static class PresetCatalog
     }
 }
 
+/// <summary>How <see cref="ConfigStorage.Load"/> ended.</summary>
+public enum ConfigLoadStatus
+{
+    /// <summary>config.json was read and parsed.</summary>
+    Loaded,
+    /// <summary>There is no config.json yet (first start). Defaults are used and may be saved.</summary>
+    NotFound,
+    /// <summary>config.json was broken and has been copied to <see cref="ConfigLoadResult.BackupFileName"/>. Defaults are used.</summary>
+    Corrupt,
+    /// <summary>
+    /// config.json exists (or might exist) but could not be read. Defaults are shown, but the file
+    /// must not be overwritten, or the saved presets in it would be lost (protected mode).
+    /// </summary>
+    Unreadable
+}
+
+public sealed record ConfigLoadResult(ConfigLoadStatus Status, ConfigJsonModel Model, string? BackupFileName, string? Error);
+
 public static class ConfigStorage
 {
     public const int CurrentSchemaVersion = 2;
@@ -374,51 +392,118 @@ public static class ConfigStorage
         WriteIndented = true
     };
 
+    /// <summary>Waits between read attempts while another process holds config.json (about 1 s in total).</summary>
+    private static readonly int[] ReadRetryDelaysMs = { 50, 100, 200, 300, 400 };
+
+    /// <summary>A JSON error can be an editor that is saving the file at this moment, so it is retried a little before it counts as broken.</summary>
+    private static readonly int[] ParseRetryDelaysMs = { 100, 100 };
+
+    private const long MaxLogBytes = 64 * 1024;
+    private static readonly object LogLock = new();
+
+    /// <summary>
+    /// While true, <see cref="TrySave"/> never writes config.json. Set when the file could not be read,
+    /// so that no code path can replace the user's file with defaults.
+    /// </summary>
+    public static bool WritesBlocked { get; set; }
+
+    private static bool s_sessionBackupDone;
+
     public static string ConfigDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RoyFingerSmoother");
 
     public static string ConfigPath => Path.Combine(ConfigDirectory, "config.json");
 
-    public static ConfigJsonModel Load()
+    public static string BackupPath => Path.Combine(ConfigDirectory, "config.bak.json");
+
+    public static string LogPath => Path.Combine(ConfigDirectory, "gui.log");
+
+    /// <summary>
+    /// Reads config.json. File.Exists is not used on purpose: it also returns false when the file exists
+    /// but cannot be accessed for a moment, which would look like a first start.
+    /// </summary>
+    /// <param name="retry">false = a single attempt (used for the quiet background re-check in protected mode).</param>
+    public static ConfigLoadResult Load(bool retry = true)
     {
-        if (!File.Exists(ConfigPath))
+        int readFailures = 0;
+        int parseFailures = 0;
+        while (true)
         {
-            return CreateDefault();
-        }
+            string json;
+            try
+            {
+                // FileShare.ReadWrite | Delete: still readable while a scanner or backup tool holds a write handle.
+                using var stream = new FileStream(ConfigPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                json = reader.ReadToEnd();
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return new ConfigLoadResult(ConfigLoadStatus.NotFound, CreateDefault(), null, null);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (retry && readFailures < ReadRetryDelaysMs.Length)
+                {
+                    Log($"Load: read failed (attempt {readFailures + 1}), retrying. {Describe(ex)}");
+                    Thread.Sleep(ReadRetryDelaysMs[readFailures++]);
+                    continue;
+                }
+                // The quiet background re-check (retry == false) runs every few seconds; only the real start-up load is logged.
+                if (retry) Log($"Load: config.json is unreadable, protected mode. {Describe(ex)}");
+                return new ConfigLoadResult(ConfigLoadStatus.Unreadable, CreateDefault(), null, MaskPaths(ex.Message));
+            }
 
-        ConfigJsonModel? model;
-        try
-        {
-            string json = File.ReadAllText(ConfigPath);
-            model = JsonSerializer.Deserialize<ConfigJsonModel>(json, JsonOptions);
-        }
-        catch (Exception ex) when (ex is JsonException or NotSupportedException)
-        {
-            // 手動編集などで壊れたファイルは、初期値で上書きされる前に退避して保存済みプリセットを守る
-            BackupCorruptFile();
-            return CreateDefault();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // 一時的に読めないだけの可能性があるので退避はしない
-            return CreateDefault();
-        }
+            ConfigJsonModel? model = null;
+            string? parseError = null;
+            try
+            {
+                model = JsonSerializer.Deserialize<ConfigJsonModel>(json, JsonOptions);
+                if (model == null) parseError = "The file contains null.";
+            }
+            catch (Exception ex) when (ex is JsonException or NotSupportedException)
+            {
+                parseError = MaskPaths(ex.Message);
+            }
 
-        if (model == null)
-        {
-            BackupCorruptFile();
-            return CreateDefault();
-        }
+            if (model == null)
+            {
+                if (!retry)
+                {
+                    // Quiet background re-check: an editor may be saving the file right now. Neither copy nor log;
+                    // stay protected and look again in a few seconds (a user-started Retry does the full handling).
+                    return new ConfigLoadResult(ConfigLoadStatus.Unreadable, CreateDefault(), null, parseError);
+                }
+                if (parseFailures < ParseRetryDelaysMs.Length)
+                {
+                    Log($"Load: parse failed (attempt {parseFailures + 1}), retrying. {parseError}");
+                    Thread.Sleep(ParseRetryDelaysMs[parseFailures++]);
+                    continue;
+                }
 
-        model.Sanitize();
+                // Only continue with defaults once the broken file is safely copied away.
+                // If the copy fails, protect the original instead of overwriting it later.
+                if (TryBackupCorruptFile(out string? backupName, out string? backupError))
+                {
+                    Log($"Load: config.json is broken, copied to {backupName}. {parseError}");
+                    // The broken file is kept as config.corrupt_*.json; do not let the first save copy it over a good config.bak.json.
+                    s_sessionBackupDone = true;
+                    return new ConfigLoadResult(ConfigLoadStatus.Corrupt, CreateDefault(), backupName, parseError);
+                }
+                Log($"Load: config.json is broken and could not be copied, protected mode. {parseError} / {backupError}");
+                return new ConfigLoadResult(ConfigLoadStatus.Unreadable, CreateDefault(), null, parseError);
+            }
 
-        if (model.SchemaVersion < CurrentSchemaVersion)
-        {
-            MigrateFromV1(model);
-            model.SchemaVersion = CurrentSchemaVersion;
-            TrySave(model, out _);
+            model.Sanitize();
+
+            if (model.SchemaVersion < CurrentSchemaVersion)
+            {
+                MigrateFromV1(model);
+                model.SchemaVersion = CurrentSchemaVersion;
+                TrySave(model, out _);
+            }
+            return new ConfigLoadResult(ConfigLoadStatus.Loaded, model, null, null);
         }
-        return model;
     }
 
     /// <summary>
@@ -451,16 +536,22 @@ public static class ConfigStorage
         model.ActivePresetId = PresetCatalog.UserId(name);
     }
 
-    private static void BackupCorruptFile()
+    private static bool TryBackupCorruptFile(out string? backupName, out string? error)
     {
+        backupName = null;
+        error = null;
         try
         {
             string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
-            File.Copy(ConfigPath, Path.Combine(ConfigDirectory, $"config.corrupt_{stamp}.json"), overwrite: false);
+            string name = $"config.corrupt_{stamp}.json";
+            File.Copy(ConfigPath, Path.Combine(ConfigDirectory, name), overwrite: false);
+            backupName = name;
+            return true;
         }
-        catch
+        catch (Exception ex)
         {
-            // 退避できなくても起動は続ける
+            error = Describe(ex);
+            return false;
         }
     }
 
@@ -476,10 +567,17 @@ public static class ConfigStorage
     /// <summary>
     /// アトミック置換で保存する。Defender のスキャン等で一時的にロックされることがあるため短くリトライし、
     /// それでも失敗した場合は例外を投げずに false を返す（共有メモリへの反映には影響しない）。
+    /// File.Replace is not used: if its second rename fails, config.json is left missing.
     /// </summary>
     public static bool TrySave(ConfigJsonModel model, out string? error)
     {
         error = null;
+        if (WritesBlocked)
+        {
+            error = Loc.Get("S.Protected.Banner");
+            return false;
+        }
+
         model.SchemaVersion = CurrentSchemaVersion;
         string tmpPath = ConfigPath + ".tmp";
         const int maxAttempts = 5;
@@ -488,8 +586,16 @@ public static class ConfigStorage
             try
             {
                 Directory.CreateDirectory(ConfigDirectory);
+                BackupOncePerSession();
                 string json = JsonSerializer.Serialize(model, JsonOptions);
-                File.WriteAllText(tmpPath, json);
+                using (var stream = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                using (var writer = new StreamWriter(stream))
+                {
+                    writer.Write(json);
+                    writer.Flush();
+                    // Make sure the data is on disk before the rename, so a power loss cannot leave a zero-filled file.
+                    stream.Flush(flushToDisk: true);
+                }
                 File.Move(tmpPath, ConfigPath, overwrite: true);
                 return true;
             }
@@ -500,10 +606,88 @@ public static class ConfigStorage
                 {
                     Thread.Sleep(40 * attempt);
                 }
+                else
+                {
+                    Log($"Save: failed after {maxAttempts} attempts. {Describe(ex)}");
+                }
             }
         }
 
         try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
         return false;
+    }
+
+    /// <summary>
+    /// Before the first save of this run, keeps the previous config.json as config.bak.json (best effort).
+    /// Only once per run, so the backup still holds the state from before this session.
+    /// </summary>
+    private static void BackupOncePerSession()
+    {
+        if (s_sessionBackupDone) return;
+        try
+        {
+            File.Copy(ConfigPath, BackupPath, overwrite: true);
+            s_sessionBackupDone = true;
+        }
+        catch (FileNotFoundException)
+        {
+            s_sessionBackupDone = true;  // nothing to keep yet (first start)
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log($"Save: could not write config.bak.json. {Describe(ex)}");  // try again on the next save
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Log (only problems are written; the user name in paths is masked)
+    // -------------------------------------------------------------------------
+
+    private static string Describe(Exception ex) =>
+        $"{ex.GetType().Name} 0x{ex.HResult:X8}: {MaskPaths(ex.Message)}";
+
+    /// <summary>Replaces the user's folders with placeholders, so a log pasted into an issue does not show the user name.</summary>
+    public static string MaskPaths(string text)
+    {
+        static string Swap(string s, Environment.SpecialFolder folder, string token)
+        {
+            string path = Environment.GetFolderPath(folder);
+            return string.IsNullOrEmpty(path) ? s : s.Replace(path, token, StringComparison.OrdinalIgnoreCase);
+        }
+
+        text = Swap(text, Environment.SpecialFolder.ApplicationData, "%APPDATA%");
+        text = Swap(text, Environment.SpecialFolder.LocalApplicationData, "%LOCALAPPDATA%");
+        text = Swap(text, Environment.SpecialFolder.UserProfile, "%USERPROFILE%");
+        // The user name alone only as a whole path segment, so ordinary words (and the tokens above) are never touched.
+        string user = Environment.UserName;
+        if (!string.IsNullOrEmpty(user))
+        {
+            text = text.Replace($"\\{user}\\", "\\%USERNAME%\\", StringComparison.OrdinalIgnoreCase)
+                       .Replace($"/{user}/", "/%USERNAME%/", StringComparison.OrdinalIgnoreCase);
+        }
+        return text;
+    }
+
+    public static void Log(string message)
+    {
+        try
+        {
+            lock (LogLock)
+            {
+                Directory.CreateDirectory(ConfigDirectory);
+                var info = new FileInfo(LogPath);
+                if (info.Exists && info.Length > MaxLogBytes)
+                {
+                    File.Move(LogPath, LogPath + ".old", overwrite: true);
+                }
+                string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture)
+                              + " " + MaskPaths(message) + Environment.NewLine;
+                File.AppendAllText(LogPath, line);
+            }
+        }
+        catch
+        {
+            // Logging must never break the app.
+        }
     }
 }

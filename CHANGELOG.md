@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.1] - 2026-12-10
+
+### Fixed
+- The settings app could start with the default values when `config.json` was briefly locked by
+  another program (for example antivirus software). A later change, or simply quitting the app,
+  then overwrote the file and lost the saved user presets. Now:
+  - `config.json` is opened so that it can still be read while another program holds it, and
+    reading is retried for about one second.
+  - If it still cannot be read, the app enters a *protected mode*: it shows a warning
+    (Retry / Continue without saving / Exit), never writes `config.json`, and does not send the
+    default values to the driver (the driver keeps the values it read from the file). When
+    started minimized, no dialog is shown; the app re-checks the file in the background and
+    recovers on its own.
+  - If the file is broken, it is copied to `config.corrupt_<time>.json` and the user is told;
+    if the copy fails, the app stays in protected mode instead of overwriting the file.
+- Quitting the app no longer rewrites `config.json` when nothing was changed.
+
+### Added
+- Before the first save of each run, the previous `config.json` is kept as `config.bak.json`.
+- Problems with reading or saving the settings are written to `gui.log` in the settings folder
+  (user folders in paths are masked).
+
 ## [1.0.0] - 2026-12-09
 
 First public release.
@@ -22,4 +44,5 @@ First public release.
 - Optional auto start with Windows and with SteamVR.
 - Per-user installer (Inno Setup, no administrator rights) and portable zip.
 
+[1.0.1]: https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/releases/tag/v1.0.0

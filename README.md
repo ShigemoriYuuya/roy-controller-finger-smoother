@@ -70,7 +70,7 @@ Click **More info** → **Run anyway**. You can check that the file is the one p
 comparing its hash with `SHA256SUMS.txt` from the same release:
 
 ```powershell
-Get-FileHash .\RoyFingerSmoother-Setup-v1.0.0-win-x64.exe -Algorithm SHA256
+Get-FileHash .\RoyFingerSmoother-Setup-v1.0.1-win-x64.exe -Algorithm SHA256
 ```
 
 Updating: just run a newer installer (close SteamVR first). Your settings and presets are kept.
@@ -111,7 +111,8 @@ When SteamVR is running and the controllers are on, the status box at the top tu
 - **Settings** tab: language, user presets, auto start with Windows / SteamVR, open settings folder,
   reset to defaults.
 
-Settings are stored in `%APPDATA%\RoyFingerSmoother\config.json`.
+Settings are stored in `%APPDATA%\RoyFingerSmoother\config.json`. Before the first save of each run,
+the previous file is kept as `config.bak.json` in the same folder.
 
 ## Checking that the driver is loaded
 
@@ -134,6 +135,7 @@ roy_finger_smoother: [RoyFingerSmoother] CreateSkeletonComponent: ... side=Left 
 | "Could not access the shared memory" | Run SteamVR and the app with the same privileges (both normal, or both as administrator). |
 | Fingers feel delayed | Use **[Built-in] Weak**, or raise `minCutoff` / `beta` for that finger. |
 | Fingers still twitch at rest | Use **[Built-in] Strong**, or raise `deadzoneDeg`. |
+| A yellow bar says the settings file cannot be read (protected mode) | Another program (for example antivirus software) is holding `config.json`. The app does not save anything, so your presets are safe. Press **Reload settings file**, or just wait: when started minimized, it recovers on its own. Details are in `gui.log` in the settings folder. |
 
 **Anti-cheat:** the driver runs inside SteamVR's own driver host (`vrserver.exe`), not inside any
 game, and only changes the finger data SteamVR passes on. Still, if a game's rules forbid input

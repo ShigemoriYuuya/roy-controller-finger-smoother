@@ -121,4 +121,15 @@
     <sys:String x:Key="S.Svr.NotEnabled">自動起動を設定しましたが、SteamVR 側で有効になりませんでした。</sys:String>
     <sys:String x:Key="S.Svr.DisableFailed">自動起動の解除に失敗しました（SteamVR 側でまだ有効になっています）。</sys:String>
     <sys:String x:Key="S.Svr.ManifestWriteFailed">manifest ファイルを書き込めませんでした。{0}</sys:String>
+
+    <!-- 保護モード（config.json を読めないとき） -->
+    <sys:String x:Key="S.Protected.Banner">設定ファイル（config.json）を読めないため、保存済みのプリセットを守るために何も保存しません（保護モード）。ドライバーはファイルの値のまま動きます。</sys:String>
+    <sys:String x:Key="S.Footer.Reload">設定ファイルを再読み込み</sys:String>
+    <sys:String x:Key="S.ConfigError.Title">設定ファイルを読めません</sys:String>
+    <sys:String x:Key="S.ConfigError.Message">設定ファイル（config.json）はありますが、読み込めませんでした。ほかのソフト（ウイルス対策ソフトなど）が使っている可能性があります。&#10;&#10;保存済みのプリセットを守るため、このファイルは上書きしません。このまま続けると初期値が表示され、変更しても保存されません。SteamVR は、ファイルの値のまま動きます。</sys:String>
+    <sys:String x:Key="S.ConfigError.Retry">再試行</sys:String>
+    <sys:String x:Key="S.ConfigError.Continue">保存せずに続ける</sys:String>
+    <sys:String x:Key="S.ConfigError.Exit">終了</sys:String>
+    <sys:String x:Key="S.Msg.CorruptBackedUp">設定ファイルが壊れていて読めませんでした。設定フォルダの {0} に退避し、初期値で起動しました。&#10;{1}</sys:String>
+    <sys:String x:Key="S.Msg.ReloadFailed">設定ファイルはまだ読めません。何も保存していません。しばらくしてからもう一度お試しください。</sys:String>
 </ResourceDictionary>

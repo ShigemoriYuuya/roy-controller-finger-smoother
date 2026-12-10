@@ -64,8 +64,14 @@
                           SelectionChanged="OnPresetComboSelectionChanged" />
                 <Button x:Name="OverwritePresetButton" Content="{DynamicResource S.Preset.Overwrite}" Height="26" Margin="0,0,6,0"
                         IsEnabled="False" Click="OnOverwritePresetClick" />
-                <Button Content="{DynamicResource S.Preset.SaveNew}" Height="26" Click="OnSaveNewPresetClick" />
+                <Button x:Name="SaveNewPresetButton" Content="{DynamicResource S.Preset.SaveNew}" Height="26" Click="OnSaveNewPresetClick" />
             </StackPanel>
+
+            <!-- Shown only in protected mode (config.json could not be read; nothing is saved) -->
+            <Border x:Name="ProtectedBanner" Visibility="Collapsed" Background="#FFFF80" BorderBrush="#800000"
+                    BorderThickness="1" Padding="6,3" Margin="0,6,0,0">
+                <TextBlock Text="{DynamicResource S.Protected.Banner}" Foreground="#800000" FontWeight="Bold" TextWrapping="Wrap" />
+            </Border>
         </StackPanel>
 
         <!-- 下部フッター -->
@@ -157,7 +163,7 @@
                                 <StackPanel Orientation="Horizontal">
                                     <Button Content="{DynamicResource S.OpenFolder}" Margin="0,0,8,0" Height="26"
                                             Click="OnOpenConfigFolderClick" />
-                                    <Button Content="{DynamicResource S.Reset}" Height="26"
+                                    <Button x:Name="ResetButton" Content="{DynamicResource S.Reset}" Height="26"
                                             Click="OnResetClick" />
                                 </StackPanel>
                             </StackPanel>
