@@ -10,7 +10,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 - Linux support for the driver (`driver_roy_finger_smoother.so` in `bin/linux64/`, or
   `bin/linuxarm64/` on 64-bit ARM). It hooks the same `IVRDriverInput` functions by repointing their
   vtable slots instead of using MinHook, and reads `~/.config/RoyFingerSmoother/config.json` (or
-  `$XDG_CONFIG_HOME/...`) about once a second, since there is no settings app on Linux. See
+  `$XDG_CONFIG_HOME/...`) about once a second, since there is no settings app on Linux. If that file
+  doesn't exist when SteamVR starts, the driver writes the built-in defaults there. See
   "Linux (driver only)" in the README.
 
 ## [1.0.1] - 2026-12-10

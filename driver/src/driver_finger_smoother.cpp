@@ -22,6 +22,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -910,7 +911,53 @@ void PollSettings() {
     LogMsg(logBuf);
 }
 
+nlohmann::ordered_json HandToJson(const HandConfigBlock& hand) {
+    static const char* kKeys[6] = {"thumb", "index", "middle", "ring", "pinky", "aux"};
+    // Rounded so the file shows 1.2, not the float's 1.2000000476837158
+    const auto r = [](float v) { return std::round(static_cast<double>(v) * 1000.0) / 1000.0; };
+    nlohmann::ordered_json j;
+    for (int i = 0; i < 6; ++i) {
+        const FingerParamBlock& f = hand.fingers[i];
+        j[kKeys[i]] = {{"enabled", f.enabled != 0}, {"minCutoff", r(f.minCutoff)}, {"beta", r(f.beta)},
+                       {"dCutoff", r(f.dCutoff)}, {"deadzoneDeg", r(f.deadzoneDeg)}};
+    }
+    return j;
+}
+
+// Writes the built-in defaults to config.json so there is a file to edit. An existing file is never
+// replaced: the defaults go to a temporary file that is hard-linked into place, which fails if
+// config.json was created in the meantime.
+void WriteDefaultConfigIfMissing(const std::filesystem::path& path) {
+    if (path.empty() || StatConfigFile(path).exists) return;
+    const SharedConfigPayload cfg = MakeDefaultPayload();
+    nlohmann::ordered_json j;
+    j["masterEnabled"] = cfg.masterEnabled != 0;
+    j["linkLeftRight"] = cfg.linkLeftRight != 0;
+    j["left"] = HandToJson(cfg.left);
+    j["right"] = HandToJson(cfg.right);
+
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    const auto tmp = path.parent_path() / ("config.json.tmp-" + std::to_string(::getpid()));
+    std::ofstream ofs(tmp, std::ios::trunc);
+    ofs << j.dump(2) << '\n';
+    ofs.close();
+    bool ok = !ofs.fail();
+    const bool lost = ok && ::link(tmp.c_str(), path.c_str()) != 0;
+    const int linkErr = errno;
+    ::unlink(tmp.c_str());
+    if (lost && linkErr == EEXIST) return;  // created by someone else meanwhile: keep theirs
+    ok = ok && !lost;
+
+    char logBuf[600];
+    std::snprintf(logBuf, sizeof(logBuf), ok
+        ? "[RoyFingerSmoother] Wrote the built-in defaults to %s.\n"
+        : "[RoyFingerSmoother] Could not write the built-in defaults to %s.\n", path.c_str());
+    LogMsg(logBuf);
+}
+
 void InitSettings() {
+    WriteDefaultConfigIfMissing(GetConfigJsonPath());
     g_ConfigStampValid = false;
     PollSettings();
 }

@@ -180,22 +180,9 @@ cmake --build driver/build
 
 Restart SteamVR after registering. Settings are read from
 `$XDG_CONFIG_HOME/RoyFingerSmoother/config.json` (by default `~/.config/RoyFingerSmoother/config.json`),
-in the same format as the Windows file, for example:
-
-```json
-{
-  "masterEnabled": true,
-  "linkLeftRight": true,
-  "left": {
-    "thumb":  { "enabled": true, "minCutoff": 3.5, "beta": 1.5, "dCutoff": 1.0, "deadzoneDeg": 0.3 },
-    "index":  { "enabled": true, "minCutoff": 2.0, "beta": 1.2, "dCutoff": 1.0, "deadzoneDeg": 0.5 },
-    "middle": { "enabled": true, "minCutoff": 2.0, "beta": 1.2, "dCutoff": 1.0, "deadzoneDeg": 0.5 },
-    "ring":   { "enabled": true, "minCutoff": 3.0, "beta": 1.2, "dCutoff": 1.0, "deadzoneDeg": 0.5 },
-    "pinky":  { "enabled": true, "minCutoff": 3.0, "beta": 1.2, "dCutoff": 1.0, "deadzoneDeg": 0.5 },
-    "aux":    { "enabled": true }
-  }
-}
-```
+in the same format as the Windows file. If it doesn't exist when SteamVR starts, the driver writes the
+built-in defaults there (the values of **[Built-in] Strong**, for both hands), so there is a file to
+edit. It never replaces an existing file. The parameters are described under [Usage](#usage).
 
 The driver checks the file about once a second while SteamVR runs and applies changes right away.
 Keys that are missing use the built-in defaults, and if the file can't be parsed the current

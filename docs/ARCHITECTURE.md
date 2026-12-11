@@ -128,7 +128,10 @@ Numerical check of the filter (extracted unchanged into a test harness, 90 Hz, p
 - On Linux there is no settings app and no shared memory. `RunFrame` checks
   `$XDG_CONFIG_HOME/RoyFingerSmoother/config.json` (default `~/.config/...`) about once a second
   and reloads it when its modification time or size changed. Missing keys use the built-in
-  defaults, a file that can't be parsed keeps the current settings.
+  defaults, a file that can't be parsed keeps the current settings. If the file doesn't exist at
+  `Init`, the driver writes the built-in defaults there (both hands) so there is something to edit.
+  It writes a temporary file and hard-links it into place, so a file that appeared in the meantime
+  is never replaced.
 
 ### Safe shutdown
 

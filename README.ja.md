@@ -146,7 +146,7 @@ cmake --build driver/build
 # 元に戻すとき: vrpathreg.sh removedriver "$PWD/driver/build/roy_finger_smoother"
 ```
 
-登録したら SteamVR を再起動します。設定は `$XDG_CONFIG_HOME/RoyFingerSmoother/config.json`（既定では `~/.config/RoyFingerSmoother/config.json`）から読み込みます。形式は Windows 版と同じです（英語版 README の例を参照）。SteamVR の実行中、ドライバーは約1秒ごとにファイルを確認し、変更をすぐに反映します。書かれていない項目は組み込みの既定値になり、ファイルを解析できないときは今の設定のままです。ログは `~/.local/share/Steam/logs/vrserver.txt` に出力されます。
+登録したら SteamVR を再起動します。設定は `$XDG_CONFIG_HOME/RoyFingerSmoother/config.json`（既定では `~/.config/RoyFingerSmoother/config.json`）から読み込みます。形式は Windows 版と同じです。SteamVR の起動時にこのファイルがなければ、ドライバーが組み込みの既定値（プリセット **強め** と同じ値、左右両方）を書き込むので、それを編集できます。既にあるファイルを置き換えることはありません。各項目の意味は [使い方](#使い方) を参照してください。SteamVR の実行中、ドライバーは約1秒ごとにファイルを確認し、変更をすぐに反映します。書かれていない項目は組み込みの既定値になり、ファイルを解析できないときは今の設定のままです。ログは `~/.local/share/Steam/logs/vrserver.txt` に出力されます。
 
 ドライバーと設定アプリの内部の仕組みは [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（英語）で説明しています。
 
