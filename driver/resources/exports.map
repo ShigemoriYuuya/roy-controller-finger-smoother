@@ -1,0 +1,5 @@
+/* Linux: export only the driver entry point (libstdc++ is linked statically) */
+{
+    global: HmdDriverFactory;
+    local: *;
+};

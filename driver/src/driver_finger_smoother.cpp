@@ -1,11 +1,19 @@
 // File: driver/src/driver_finger_smoother.cpp
+#ifdef _WIN32
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shlobj.h>
+#include <MinHook.h>
+#define ROY_EXPORT extern "C" __declspec(dllexport)
+#else
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#define ROY_EXPORT extern "C" __attribute__((visibility("default")))
+#endif
 
 #include <openvr_driver.h>
-#include <MinHook.h>
 #include <nlohmann/json.hpp>
 
 #include "shared_config.hpp"
@@ -18,12 +26,14 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace {
@@ -82,12 +92,21 @@ SharedConfigPayload MakeDefaultPayload() {
 }
 
 std::filesystem::path GetConfigJsonPath() {
+#ifdef _WIN32
     PWSTR appDataPath = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appDataPath))) {
         std::filesystem::path p(appDataPath);
         CoTaskMemFree(appDataPath);
         return p / L"RoyFingerSmoother" / L"config.json";
     }
+#else
+    if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) {
+        return std::filesystem::path(xdg) / "RoyFingerSmoother" / "config.json";
+    }
+    if (const char* home = std::getenv("HOME"); home && *home) {
+        return std::filesystem::path(home) / ".config" / "RoyFingerSmoother" / "config.json";
+    }
+#endif
     return {};
 }
 
@@ -333,8 +352,10 @@ std::mutex g_ConfigMutex;
 SharedConfigPayload g_ActiveConfig = MakeDefaultPayload();
 uint32_t g_LastAppliedRevision = 0;
 
+#ifdef _WIN32
 HANDLE g_SharedMapHandle = nullptr;
 SharedMemoryBlock* g_SharedMem = nullptr;
+#endif
 uint32_t g_HookedInterfaceMask = 0;
 
 struct HandleInfo {
@@ -355,11 +376,11 @@ bool g_LoggedFirstHit = false;
 
 // -----------------------------------------------------------------------------
 // Safe unhooking at shutdown
-// MH_DisableHook does not wait for threads already running a detour, so the trampolines and the
+// Disabling the hooks does not wait for threads already running a detour, so the trampolines and the
 // shared memory are released only after an in-flight counter shows that every thread has left.
 // -----------------------------------------------------------------------------
 std::atomic<bool> g_ShuttingDown{false};
-constexpr DWORD kCleanupMinGraceMs = 5;
+constexpr auto kCleanupMinGrace = std::chrono::milliseconds(5);
 std::atomic<bool> g_CleanupIncomplete{false};  // whether the previous Cleanup() timed out
 std::atomic<int32_t> g_ActiveHookCalls{0};
 
@@ -413,7 +434,7 @@ HandSide DetectSideFromStrings(const char* a, const char* b) {
 // -----------------------------------------------------------------------------
 // IVRDriverInput hooks (separate slots for 003 / 004 / 005)
 // -----------------------------------------------------------------------------
-using CreateSkeletonComponentFn = vr::EVRInputError(__fastcall*)(
+using CreateSkeletonComponentFn = vr::EVRInputError(*)(
     vr::IVRDriverInput* thisPtr,
     vr::PropertyContainerHandle_t ulContainer,
     const char* pchName,
@@ -424,14 +445,14 @@ using CreateSkeletonComponentFn = vr::EVRInputError(__fastcall*)(
     uint32_t unGripLimitTransformCount,
     vr::VRInputComponentHandle_t* pHandle);
 
-using UpdateSkeletonComponentFn = vr::EVRInputError(__fastcall*)(
+using UpdateSkeletonComponentFn = vr::EVRInputError(*)(
     vr::IVRDriverInput* thisPtr,
     vr::VRInputComponentHandle_t ulComponent,
     vr::EVRSkeletalMotionRange eMotionRange,
     const vr::VRBoneTransform_t* pTransforms,
     uint32_t unTransformCount);
 
-using CreateScalarComponentFn = vr::EVRInputError(__fastcall*)(
+using CreateScalarComponentFn = vr::EVRInputError(*)(
     vr::IVRDriverInput* thisPtr,
     vr::PropertyContainerHandle_t ulContainer,
     const char* pchName,
@@ -530,9 +551,11 @@ vr::EVRInputError HandleUpdateSkeleton(
     }
 
     // Count only calls that are actually filtered as a 31-bone hand skeleton
+#ifdef _WIN32
     if (g_SharedMem) {
         InterlockedIncrement(reinterpret_cast<volatile LONG*>(&g_SharedMem->status.skeletonHookHits));
     }
+#endif
 
     SharedConfigPayload cfg{};
     {
@@ -639,7 +662,7 @@ vr::EVRInputError HandleUpdateSkeleton(
 }
 
 template <int Slot>
-vr::EVRInputError __fastcall HookedCreateSkeletonComponent(
+vr::EVRInputError HookedCreateSkeletonComponent(
     vr::IVRDriverInput* thisPtr,
     vr::PropertyContainerHandle_t ulContainer,
     const char* pchName,
@@ -655,7 +678,7 @@ vr::EVRInputError __fastcall HookedCreateSkeletonComponent(
 }
 
 template <int Slot>
-vr::EVRInputError __fastcall HookedUpdateSkeletonComponent(
+vr::EVRInputError HookedUpdateSkeletonComponent(
     vr::IVRDriverInput* thisPtr,
     vr::VRInputComponentHandle_t ulComponent,
     vr::EVRSkeletalMotionRange eMotionRange,
@@ -666,7 +689,7 @@ vr::EVRInputError __fastcall HookedUpdateSkeletonComponent(
 }
 
 template <int Slot>
-vr::EVRInputError __fastcall HookedCreateScalarComponent(
+vr::EVRInputError HookedCreateScalarComponent(
     vr::IVRDriverInput* thisPtr,
     vr::PropertyContainerHandle_t ulContainer,
     const char* pchName,
@@ -677,6 +700,7 @@ vr::EVRInputError __fastcall HookedCreateScalarComponent(
         g_OrigCreateScalar[Slot], thisPtr, ulContainer, pchName, pHandle, eType, eUnits);
 }
 
+#ifdef _WIN32
 // -----------------------------------------------------------------------------
 // Shared memory (non-blocking, tear-free reads with a seqlock)
 // -----------------------------------------------------------------------------
@@ -802,6 +826,177 @@ void CleanupSharedMemory() {
     }
 }
 
+void InitSettings() { InitSharedMemory(); }
+void PollSettings() { PollSharedMemory(); }
+void CleanupSettings() { CleanupSharedMemory(); }
+
+// -----------------------------------------------------------------------------
+// Hooks (Windows): MinHook inline-patches the function a vtable slot points to,
+// so the function address is what identifies a hook
+// -----------------------------------------------------------------------------
+void* HookKey(void** slot) { return *slot; }
+bool HookBackendInit() { return MH_Initialize() == MH_OK; }
+bool HookCreate(void** slot, void* detour, void** original) {
+    return MH_CreateHook(*slot, detour, original) == MH_OK;
+}
+bool HookEnableAll() { return MH_EnableHook(MH_ALL_HOOKS) == MH_OK; }
+void HookDisableAll() { MH_DisableHook(MH_ALL_HOOKS); }
+void HookBackendUninit() { MH_Uninitialize(); }
+
+#else  // !_WIN32
+
+// -----------------------------------------------------------------------------
+// Settings file (Linux)
+// There is no settings app on Linux, so config.json is the only source. RunFrame checks it about once a
+// second and reloads it when its mtime or size changed, so edits apply while SteamVR runs.
+// -----------------------------------------------------------------------------
+constexpr auto kConfigPollInterval = std::chrono::seconds(1);
+
+struct ConfigFileStamp {
+    bool exists = false;
+    int64_t mtimeNs = 0;
+    int64_t size = 0;
+    bool operator==(const ConfigFileStamp& o) const {
+        return exists == o.exists && mtimeNs == o.mtimeNs && size == o.size;
+    }
+};
+
+ConfigFileStamp g_ConfigStamp{};
+bool g_ConfigStampValid = false;
+std::chrono::steady_clock::time_point g_NextConfigPoll{};
+
+ConfigFileStamp StatConfigFile(const std::filesystem::path& path) {
+    ConfigFileStamp stamp{};
+    struct stat st {};
+    if (!path.empty() && ::stat(path.c_str(), &st) == 0) {
+        stamp.exists = true;
+        stamp.mtimeNs = static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec;
+        stamp.size = static_cast<int64_t>(st.st_size);
+    }
+    return stamp;
+}
+
+void PollSettings() {
+    const auto now = std::chrono::steady_clock::now();
+    if (g_ConfigStampValid && now < g_NextConfigPoll) return;
+    g_NextConfigPoll = now + kConfigPollInterval;
+
+    const auto path = GetConfigJsonPath();
+    const ConfigFileStamp stamp = StatConfigFile(path);
+    if (g_ConfigStampValid && stamp == g_ConfigStamp) return;
+    g_ConfigStamp = stamp;
+    g_ConfigStampValid = true;
+
+    // Keys missing from the file fall back to the built-in defaults, as at startup
+    SharedConfigPayload cfg = MakeDefaultPayload();
+    char logBuf[512];
+    if (!stamp.exists) {
+        std::snprintf(logBuf, sizeof(logBuf),
+            "[RoyFingerSmoother] %s not found; using built-in defaults.\n", path.c_str());
+    } else if (!LoadPayloadFromJson(cfg)) {
+        std::snprintf(logBuf, sizeof(logBuf),
+            "[RoyFingerSmoother] %s could not be parsed; keeping the current settings.\n", path.c_str());
+        LogMsg(logBuf);
+        return;
+    } else {
+        std::snprintf(logBuf, sizeof(logBuf),
+            "[RoyFingerSmoother] Settings loaded from %s (masterEnabled=%u linkLeftRight=%u).\n",
+            path.c_str(), cfg.masterEnabled, cfg.linkLeftRight);
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_ConfigMutex);
+        g_ActiveConfig = cfg;
+    }
+    LogMsg(logBuf);
+}
+
+void InitSettings() {
+    g_ConfigStampValid = false;
+    PollSettings();
+}
+
+void CleanupSettings() {}  // nothing is held open between polls
+
+// -----------------------------------------------------------------------------
+// Hooks (Linux): the vtable slot itself is repointed to the detour. Vtables live in read-only memory
+// (RELRO), so the page is made writable just for the pointer store. Every object sharing that vtable,
+// i.e. every driver's IVRDriverInput of that class, then calls the detour. The slot address is what
+// identifies a hook: two vtables pointing at the same function both need patching.
+// -----------------------------------------------------------------------------
+struct VtableHook {
+    void** slot;
+    void* original;
+    void* detour;
+};
+constexpr int kMaxVtableHooks = 3 * kMaxHookSlots;  // CreateScalar, CreateSkeleton, UpdateSkeleton
+VtableHook g_VtableHooks[kMaxVtableHooks] = {};
+int g_VtableHookCount = 0;
+
+// Protection of the mapping that contains addr (from /proc/self/maps), or -1 if there is none
+int MappingProtection(const void* addr) {
+    std::FILE* maps = std::fopen("/proc/self/maps", "re");
+    if (!maps) return -1;
+    const auto a = reinterpret_cast<uintptr_t>(addr);
+    int prot = -1;
+    char line[4096 + 128];  // PATH_MAX plus the fields before the path
+    while (std::fgets(line, sizeof(line), maps)) {
+        unsigned long lo = 0, hi = 0;
+        char perms[5] = {};
+        if (std::sscanf(line, "%lx-%lx %4s", &lo, &hi, perms) != 3) continue;
+        if (a >= lo && a < hi) {
+            prot = (perms[0] == 'r' ? PROT_READ : 0) | (perms[1] == 'w' ? PROT_WRITE : 0) |
+                   (perms[2] == 'x' ? PROT_EXEC : 0);
+            break;
+        }
+    }
+    std::fclose(maps);
+    return prot;
+}
+
+bool WriteVtableSlot(void** slot, void* value) {
+    const int prot = MappingProtection(slot);
+    if (prot < 0) return false;
+    const auto pageSize = static_cast<uintptr_t>(sysconf(_SC_PAGESIZE));
+    void* page = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(slot) & ~(pageSize - 1));
+    const bool makeWritable = (prot & PROT_WRITE) == 0;
+    if (makeWritable && mprotect(page, pageSize, prot | PROT_WRITE) != 0) return false;
+    __atomic_store_n(slot, value, __ATOMIC_SEQ_CST);
+    if (makeWritable) mprotect(page, pageSize, prot);
+    return true;
+}
+
+void* HookKey(void** slot) { return slot; }
+bool HookBackendInit() {
+    g_VtableHookCount = 0;
+    return true;
+}
+bool HookCreate(void** slot, void* detour, void** original) {
+    if (g_VtableHookCount >= kMaxVtableHooks) return false;
+    *original = *slot;
+    g_VtableHooks[g_VtableHookCount++] = {slot, *original, detour};
+    return true;
+}
+bool HookEnableAll() {
+    for (int i = 0; i < g_VtableHookCount; ++i) {
+        if (!WriteVtableSlot(g_VtableHooks[i].slot, g_VtableHooks[i].detour)) {
+            while (i-- > 0) WriteVtableSlot(g_VtableHooks[i].slot, g_VtableHooks[i].original);
+            return false;
+        }
+    }
+    return true;
+}
+void HookDisableAll() {
+    for (int i = 0; i < g_VtableHookCount; ++i) {
+        const VtableHook& hook = g_VtableHooks[i];
+        if (__atomic_load_n(hook.slot, __ATOMIC_SEQ_CST) == hook.detour) {
+            WriteVtableSlot(hook.slot, hook.original);
+        }
+    }
+}
+void HookBackendUninit() { g_VtableHookCount = 0; }
+
+#endif  // _WIN32
+
 // -----------------------------------------------------------------------------
 // SteamVR driver provider
 // -----------------------------------------------------------------------------
@@ -816,7 +1011,9 @@ public:
         if (g_CleanupIncomplete.load(std::memory_order_seq_cst)) {
             constexpr const char* kRefusedMsg =
                 "[RoyFingerSmoother] Init refused: previous Cleanup() did not drain in-flight hook calls.\n";
+#ifdef _WIN32
             OutputDebugStringA(kRefusedMsg);
+#endif
             if (pDriverContext) {
                 vr::EVRInitError logErr = vr::VRInitError_None;
                 auto* log = static_cast<vr::IVRDriverLog*>(
@@ -830,11 +1027,11 @@ public:
 
         VR_INIT_SERVER_DRIVER_CONTEXT(pDriverContext);
 
-        InitSharedMemory();
+        InitSettings();
 
-        if (MH_Initialize() != MH_OK) {
-            LogMsg("[RoyFingerSmoother] MH_Initialize failed.\n");
-            CleanupSharedMemory();
+        if (!HookBackendInit()) {
+            LogMsg("[RoyFingerSmoother] Hook setup failed.\n");
+            CleanupSettings();
             return vr::VRInitError_Driver_Failed;
         }
 
@@ -884,10 +1081,12 @@ public:
                 continue;
             }
 
+            // Slots: 2=CreateScalarComponent (diagnostic log only), 5=CreateSkeletonComponent,
+            // 6=UpdateSkeletonComponent. *Addr is the dedup key (see HookKey).
             void** vtable = *reinterpret_cast<void***>(iface);
-            void* scalarAddr = vtable[2];  // CreateScalarComponent (diagnostic log only)
-            void* createAddr = vtable[5];
-            void* updateAddr = vtable[6];
+            void* scalarAddr = HookKey(&vtable[2]);
+            void* createAddr = HookKey(&vtable[5]);
+            void* updateAddr = HookKey(&vtable[6]);
 
             bool scalarAlready = false;
             for (int i = 0; i < scalarSlot; ++i) {
@@ -895,7 +1094,7 @@ public:
             }
             if (!scalarAlready && scalarSlot < kMaxHookSlots) {
                 void* detour = kScalarDetours[scalarSlot];
-                if (MH_CreateHook(scalarAddr, detour, reinterpret_cast<void**>(&g_OrigCreateScalar[scalarSlot])) == MH_OK) {
+                if (HookCreate(&vtable[2], detour, reinterpret_cast<void**>(&g_OrigCreateScalar[scalarSlot]))) {
                     hookedScalarAddrs[scalarSlot++] = scalarAddr;
                 }
             }
@@ -906,7 +1105,7 @@ public:
             }
             if (!createAlready && createSlot < kMaxHookSlots) {
                 void* detour = kCreateDetours[createSlot];
-                if (MH_CreateHook(createAddr, detour, reinterpret_cast<void**>(&g_OrigCreate[createSlot])) == MH_OK) {
+                if (HookCreate(&vtable[5], detour, reinterpret_cast<void**>(&g_OrigCreate[createSlot]))) {
                     hookedCreateAddrs[createSlot++] = createAddr;
                 }
             }
@@ -917,7 +1116,7 @@ public:
             }
             if (!updateAlready && updateSlot < kMaxHookSlots) {
                 void* detour = kUpdateDetours[updateSlot];
-                if (MH_CreateHook(updateAddr, detour, reinterpret_cast<void**>(&g_OrigUpdate[updateSlot])) == MH_OK) {
+                if (HookCreate(&vtable[6], detour, reinterpret_cast<void**>(&g_OrigUpdate[updateSlot]))) {
                     hookedUpdateAddrs[updateSlot++] = updateAddr;
                     g_HookedInterfaceMask |= target.maskBit;
                 }
@@ -929,23 +1128,25 @@ public:
 
         if (updateSlot == 0) {
             LogMsg("[RoyFingerSmoother] No IVRDriverInput interface could be hooked.\n");
-            MH_Uninitialize();
-            CleanupSharedMemory();
+            HookBackendUninit();
+            CleanupSettings();
             return vr::VRInitError_Driver_Failed;
         }
 
-        if (MH_EnableHook(MH_ALL_HOOKS) != MH_OK) {
-            LogMsg("[RoyFingerSmoother] MH_EnableHook failed.\n");
-            MH_Uninitialize();
-            CleanupSharedMemory();
+        if (!HookEnableAll()) {
+            LogMsg("[RoyFingerSmoother] Enabling the hooks failed.\n");
+            HookBackendUninit();
+            CleanupSettings();
             return vr::VRInitError_Driver_Failed;
         }
 
+#ifdef _WIN32
         if (g_SharedMem) {
             InterlockedExchange(
                 reinterpret_cast<volatile LONG*>(&g_SharedMem->status.hookedInterfaceMask),
                 static_cast<LONG>(g_HookedInterfaceMask));
         }
+#endif
 
         char logBuf[128];
         std::snprintf(
@@ -956,6 +1157,7 @@ public:
 
         // Pin the DLL until process exit so that .text is not unmapped while a detour epilogue
         // (the ret after fetch_sub) is still running, even if vrserver.exe calls FreeLibrary right after Cleanup()
+#ifdef _WIN32
         HMODULE selfModule = nullptr;
         if (!GetModuleHandleExW(
                 GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
@@ -963,6 +1165,8 @@ public:
                 &selfModule)) {
             LogMsg("[RoyFingerSmoother] WARNING: failed to pin driver module.\n");
         }
+#endif
+        // (Linux: the .so is linked with -z nodelete, which keeps it mapped after dlclose)
 
         return vr::VRInitError_None;
     }
@@ -970,29 +1174,29 @@ public:
     void Cleanup() override {
         // 1. Switch new calls to pass-through, then disable the hooks
         g_ShuttingDown.store(true, std::memory_order_seq_cst);
-        MH_DisableHook(MH_ALL_HOOKS);
+        HookDisableAll();
 
         // 2. Always wait a minimum grace period, even if the counter is 0, so threads preempted between the
         //    detour entry and fetch_add(1) can move on (MinHook does not rewind RIP in that window)
-        Sleep(kCleanupMinGraceMs);
+        std::this_thread::sleep_for(kCleanupMinGrace);
 
         // 3. Wait up to 500 ms for threads running a detour to leave
         for (int i = 0; i < 500 && g_ActiveHookCalls.load(std::memory_order_seq_cst) > 0; ++i) {
-            Sleep(1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         const bool drained = (g_ActiveHookCalls.load(std::memory_order_seq_cst) == 0);
         g_CleanupIncomplete.store(!drained, std::memory_order_seq_cst);
 
         if (drained) {
             // 4. Release only once nobody can reference the trampolines / shared memory / driver context
-            MH_Uninitialize();
+            HookBackendUninit();
             {
                 std::lock_guard<std::mutex> lock(g_StateMutex);
                 g_HandleInfo.clear();
                 g_StreamStates.clear();
                 g_LoggedFirstHit = false;
             }
-            CleanupSharedMemory();
+            CleanupSettings();
             VR_CLEANUP_SERVER_DRIVER_CONTEXT();
         } else {
             // On timeout, intentionally keep the trampolines (a few KB), the shared memory view and the driver
@@ -1007,7 +1211,7 @@ public:
     }
 
     void RunFrame() override {
-        PollSharedMemory();
+        PollSettings();
     }
 
     bool ShouldBlockStandbyMode() override { return false; }
@@ -1019,7 +1223,7 @@ FingerSmootherProvider g_DriverProvider;
 
 }  // namespace
 
-extern "C" __declspec(dllexport) void* HmdDriverFactory(
+ROY_EXPORT void* HmdDriverFactory(
     const char* pInterfaceName,
     int* pReturnCode) {
     if (pInterfaceName &&

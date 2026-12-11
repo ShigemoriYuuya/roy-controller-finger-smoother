@@ -17,6 +17,15 @@ endif()
 set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
+# The bin/ subfolder SteamVR loads the driver from
+if(WIN32)
+    set(DRIVER_PLATFORM win64)
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+    set(DRIVER_PLATFORM linuxarm64)
+else()
+    set(DRIVER_PLATFORM linux64)
+endif()
+
 include(FetchContent)
 
 # --- Single-header dependencies (avoids building OpenVR itself) ---
@@ -76,13 +85,15 @@ if(NOT EXISTS "${NLOHMANN_JSON_HPP}")
     endif()
 endif()
 
-# --- MinHook v1.3.4 ---
-FetchContent_Declare(
-    minhook
-    GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
-    GIT_TAG        v1.3.4
-)
-FetchContent_MakeAvailable(minhook)
+# --- MinHook v1.3.4 (Windows only; Linux hooks by patching vtable slots) ---
+if(WIN32)
+    FetchContent_Declare(
+        minhook
+        GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
+        GIT_TAG        v1.3.4
+    )
+    FetchContent_MakeAvailable(minhook)
+endif()
 
 add_library(driver_roy_finger_smoother SHARED
     src/driver_finger_smoother.cpp
@@ -97,11 +108,31 @@ if(MSVC)
     target_compile_options(driver_roy_finger_smoother PRIVATE /utf-8)
 endif()
 
-target_link_libraries(driver_roy_finger_smoother PRIVATE
-    minhook
-    Shell32
-    Ole32
-)
+if(WIN32)
+    target_link_libraries(driver_roy_finger_smoother PRIVATE
+        minhook
+        Shell32
+        Ole32
+    )
+else()
+    # vrserver runs inside the Steam runtime, whose libstdc++ may be older than the one this is
+    # built with: link it statically and export nothing but HmdDriverFactory, so the driver
+    # neither needs the host's C++ runtime nor interposes on vrserver's symbols.
+    # -z nodelete keeps the .so mapped after dlclose while a detour may still be returning
+    # (the GET_MODULE_HANDLE_EX_FLAG_PIN of the Windows build).
+    set_target_properties(driver_roy_finger_smoother PROPERTIES
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON
+        LINK_DEPENDS "${CMAKE_SOURCE_DIR}/resources/exports.map"
+    )
+    target_link_options(driver_roy_finger_smoother PRIVATE
+        -static-libstdc++ -static-libgcc
+        LINKER:--exclude-libs,ALL
+        LINKER:--version-script=${CMAKE_SOURCE_DIR}/resources/exports.map
+        LINKER:-z,nodelete
+        LINKER:--no-undefined
+    )
+endif()
 
 # Reproducible release binaries: no timestamp, and no local PDB path embedded in the DLL.
 if(MSVC)
@@ -114,18 +145,21 @@ endif()
 # Release configurations go to build/roy_finger_smoother (the folder registered with SteamVR);
 # Debug goes to build/debug/roy_finger_smoother so it never collides with it.
 set(DRIVER_OUT_DIR "${CMAKE_BINARY_DIR}/roy_finger_smoother")
-set(DRIVER_BIN_DIR "${DRIVER_OUT_DIR}/bin/win64")
+set(DRIVER_BIN_DIR "${DRIVER_OUT_DIR}/bin/${DRIVER_PLATFORM}")
 set(DRIVER_DEBUG_OUT_DIR "${CMAKE_BINARY_DIR}/debug/roy_finger_smoother")
-set(DRIVER_DEBUG_BIN_DIR "${DRIVER_DEBUG_OUT_DIR}/bin/win64")
+set(DRIVER_DEBUG_BIN_DIR "${DRIVER_DEBUG_OUT_DIR}/bin/${DRIVER_PLATFORM}")
 
-set_target_properties(driver_roy_finger_smoother PROPERTIES
-    PREFIX ""
-    RUNTIME_OUTPUT_DIRECTORY "${DRIVER_BIN_DIR}"
-    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${DRIVER_DEBUG_BIN_DIR}"
-    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${DRIVER_BIN_DIR}"
-    RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${DRIVER_BIN_DIR}"
-    RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${DRIVER_BIN_DIR}"
-)
+# RUNTIME_* places the Windows DLL, LIBRARY_* the Linux .so
+set_target_properties(driver_roy_finger_smoother PROPERTIES PREFIX "")
+foreach(_kind IN ITEMS RUNTIME LIBRARY)
+    set_target_properties(driver_roy_finger_smoother PROPERTIES
+        ${_kind}_OUTPUT_DIRECTORY "${DRIVER_BIN_DIR}"
+        ${_kind}_OUTPUT_DIRECTORY_DEBUG "${DRIVER_DEBUG_BIN_DIR}"
+        ${_kind}_OUTPUT_DIRECTORY_RELEASE "${DRIVER_BIN_DIR}"
+        ${_kind}_OUTPUT_DIRECTORY_RELWITHDEBINFO "${DRIVER_BIN_DIR}"
+        ${_kind}_OUTPUT_DIRECTORY_MINSIZEREL "${DRIVER_BIN_DIR}"
+    )
+endforeach()
 
 foreach(_out_dir IN ITEMS "${DRIVER_OUT_DIR}" "${DRIVER_DEBUG_OUT_DIR}")
     configure_file(

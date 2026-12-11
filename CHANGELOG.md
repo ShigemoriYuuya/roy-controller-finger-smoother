@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Linux support for the driver (`driver_roy_finger_smoother.so` in `bin/linux64/`, or
+  `bin/linuxarm64/` on 64-bit ARM). It hooks the same `IVRDriverInput` functions by repointing their
+  vtable slots instead of using MinHook, and reads `~/.config/RoyFingerSmoother/config.json` (or
+  `$XDG_CONFIG_HOME/...`) about once a second, since there is no settings app on Linux. See
+  "Linux (driver only)" in the README.
+
 ## [1.0.1] - 2026-12-10
 
 ### Fixed

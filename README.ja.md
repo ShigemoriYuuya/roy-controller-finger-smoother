@@ -37,7 +37,7 @@ SteamVR で使う **Steam Frame コントローラー**（コードネーム・�
 
 ## 動作環境
 
-- Windows 10 / 11（64ビット）
+- Windows 10 / 11（64ビット）。Linux ではドライバーのみ使えます（[Linux](#linuxドライバーのみ) を参照）
 - Steam Frame に対応した SteamVR（ドライバーは `IVRDriverInput_003` / `_004` / `_005` をフックします）
 - 設定アプリの実行には [.NET 8 デスクトップ ランタイム (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) が必要です。入っていない場合は、インストーラーが案内します。
 
@@ -134,6 +134,19 @@ cmake --build driver/build --config Release
 powershell -ExecutionPolicy Bypass -File .\scripts\register_driver.ps1   # 元に戻すときは unregister_driver.ps1
 dotnet run --project gui -c Release
 ```
+
+### Linux（ドライバーのみ）
+
+ドライバーは Linux 用の SteamVR ドライバー（`bin/linux64/driver_roy_finger_smoother.so`。64ビット ARM でビルドした場合は `bin/linuxarm64/`）としてもビルドできます。Linux には設定アプリがないため、ドライバーが `config.json` を直接読み込みます。必要なもの: CMake 3.20 以上と C++17 に対応したコンパイラー（GCC または Clang）。
+
+```sh
+cmake -S driver -B driver/build -DCMAKE_BUILD_TYPE=Release
+cmake --build driver/build
+~/.local/share/Steam/steamapps/common/SteamVR/bin/vrpathreg.sh adddriver "$PWD/driver/build/roy_finger_smoother"
+# 元に戻すとき: vrpathreg.sh removedriver "$PWD/driver/build/roy_finger_smoother"
+```
+
+登録したら SteamVR を再起動します。設定は `$XDG_CONFIG_HOME/RoyFingerSmoother/config.json`（既定では `~/.config/RoyFingerSmoother/config.json`）から読み込みます。形式は Windows 版と同じです（英語版 README の例を参照）。SteamVR の実行中、ドライバーは約1秒ごとにファイルを確認し、変更をすぐに反映します。書かれていない項目は組み込みの既定値になり、ファイルを解析できないときは今の設定のままです。ログは `~/.local/share/Steam/logs/vrserver.txt` に出力されます。
 
 ドライバーと設定アプリの内部の仕組みは [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（英語）で説明しています。
 
