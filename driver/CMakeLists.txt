@@ -20,13 +20,13 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 include(FetchContent)
 
 # --- Single-header dependencies (avoids building OpenVR itself) ---
-# file(DOWNLOAD) may save a 404/503 HTML error page with status 0, so both fresh downloads
-# and cached files are checked for an expected identifier.
-function(verify_header_or_remove path marker)
+# Fresh downloads and cached files are both checked against a pinned SHA-256, which also
+# catches a 404/503 HTML error page saved with status 0.
+function(verify_header_or_remove path sha256)
     if(EXISTS "${path}")
-        file(STRINGS "${path}" _hits REGEX "${marker}" LIMIT_COUNT 1)
-        if(NOT _hits)
-            message(WARNING "${path} does not look valid (marker '${marker}' not found). Removing cached file.")
+        file(SHA256 "${path}" _actual)
+        if(NOT _actual STREQUAL sha256)
+            message(WARNING "${path} has SHA-256 ${_actual}, expected ${sha256}. Removing cached file.")
             file(REMOVE "${path}")
         endif()
     endif()
@@ -35,7 +35,8 @@ set(THIRD_PARTY_INC "${CMAKE_BINARY_DIR}/third_party/include")
 file(MAKE_DIRECTORY "${THIRD_PARTY_INC}/nlohmann")
 
 set(OPENVR_DRIVER_H "${THIRD_PARTY_INC}/openvr_driver.h")
-verify_header_or_remove("${OPENVR_DRIVER_H}" "IVRDriverInput_Version")
+set(OPENVR_DRIVER_H_SHA256 2e3425f0db51c9918092f1e9eb59aad9da662d3f9d404ef66030c89b0d82e6ef)
+verify_header_or_remove("${OPENVR_DRIVER_H}" "${OPENVR_DRIVER_H_SHA256}")
 if(NOT EXISTS "${OPENVR_DRIVER_H}")
     message(STATUS "Downloading openvr_driver.h (v2.12.14)...")
     file(DOWNLOAD
@@ -49,14 +50,15 @@ if(NOT EXISTS "${OPENVR_DRIVER_H}")
         file(REMOVE "${OPENVR_DRIVER_H}")
         message(FATAL_ERROR "Failed to download openvr_driver.h: ${OPENVR_DL_STATUS}")
     endif()
-    verify_header_or_remove("${OPENVR_DRIVER_H}" "IVRDriverInput_Version")
+    verify_header_or_remove("${OPENVR_DRIVER_H}" "${OPENVR_DRIVER_H_SHA256}")
     if(NOT EXISTS "${OPENVR_DRIVER_H}")
-        message(FATAL_ERROR "Downloaded openvr_driver.h is invalid (HTML error page?).")
+        message(FATAL_ERROR "Downloaded openvr_driver.h does not match the pinned SHA-256.")
     endif()
 endif()
 
 set(NLOHMANN_JSON_HPP "${THIRD_PARTY_INC}/nlohmann/json.hpp")
-verify_header_or_remove("${NLOHMANN_JSON_HPP}" "NLOHMANN_JSON_VERSION_MAJOR")
+set(NLOHMANN_JSON_HPP_SHA256 9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6)
+verify_header_or_remove("${NLOHMANN_JSON_HPP}" "${NLOHMANN_JSON_HPP_SHA256}")
 if(NOT EXISTS "${NLOHMANN_JSON_HPP}")
     message(STATUS "Downloading nlohmann/json.hpp (v3.11.3)...")
     file(DOWNLOAD
@@ -70,17 +72,17 @@ if(NOT EXISTS "${NLOHMANN_JSON_HPP}")
         file(REMOVE "${NLOHMANN_JSON_HPP}")
         message(FATAL_ERROR "Failed to download nlohmann/json.hpp: ${JSON_DL_STATUS}")
     endif()
-    verify_header_or_remove("${NLOHMANN_JSON_HPP}" "NLOHMANN_JSON_VERSION_MAJOR")
+    verify_header_or_remove("${NLOHMANN_JSON_HPP}" "${NLOHMANN_JSON_HPP_SHA256}")
     if(NOT EXISTS "${NLOHMANN_JSON_HPP}")
-        message(FATAL_ERROR "Downloaded nlohmann/json.hpp is invalid (HTML error page?).")
+        message(FATAL_ERROR "Downloaded nlohmann/json.hpp does not match the pinned SHA-256.")
     endif()
 endif()
 
-# --- MinHook v1.3.4 ---
+# --- MinHook v1.3.4 (pinned by commit: a tag can be moved) ---
 FetchContent_Declare(
     minhook
     GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
-    GIT_TAG        v1.3.4
+    GIT_TAG        c3fcafdc10146beb5919319d0683e44e3c30d537  # v1.3.4
 )
 FetchContent_MakeAvailable(minhook)
 

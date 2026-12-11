@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- A single non-finite value (NaN or infinity) in a bone, either from the source driver or from a
+  filter result that overflowed, stayed in that bone's filter state, and every later frame of the
+  bone came out as NaN until SteamVR was restarted. Such a frame is now passed through unchanged
+  and the bone's filter starts over from the next frame.
+
+### Changed
+- The build checks the downloaded `openvr_driver.h` and `json.hpp` against pinned SHA-256 hashes
+  (instead of looking for a marker string), and fetches MinHook by commit instead of by tag.
+
 ## [1.0.1] - 2026-12-10
 
 ### Fixed
