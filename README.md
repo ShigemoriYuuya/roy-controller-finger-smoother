@@ -49,7 +49,7 @@ It consists of two parts:
 
 ## Requirements
 
-- Windows 10 / 11 (64-bit)
+- Windows 10 / 11 (64-bit), or Linux for the driver only (see [Linux](#linux-driver-only))
 - SteamVR with Steam Frame support (the driver hooks `IVRDriverInput_003` / `_004` / `_005`)
 - [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) for the settings
   app. The installer tells you if it is missing.
@@ -164,6 +164,29 @@ cmake --build driver/build --config Release
 powershell -ExecutionPolicy Bypass -File .\scripts\register_driver.ps1   # unregister_driver.ps1 to undo
 dotnet run --project gui -c Release
 ```
+
+### Linux (driver only)
+
+The driver also builds as a native Linux SteamVR driver (`bin/linux64/driver_roy_finger_smoother.so`,
+or `bin/linuxarm64/` when built on 64-bit ARM). There is no settings app on Linux: the driver reads
+`config.json` directly. Requirements: CMake 3.20 and a C++17 compiler (GCC or Clang).
+
+```sh
+cmake -S driver -B driver/build -DCMAKE_BUILD_TYPE=Release
+cmake --build driver/build
+~/.local/share/Steam/steamapps/common/SteamVR/bin/vrpathreg.sh adddriver "$PWD/driver/build/roy_finger_smoother"
+# undo: vrpathreg.sh removedriver "$PWD/driver/build/roy_finger_smoother"
+```
+
+Restart SteamVR after registering. Settings are read from
+`$XDG_CONFIG_HOME/RoyFingerSmoother/config.json` (by default `~/.config/RoyFingerSmoother/config.json`),
+in the same format as the Windows file. If it doesn't exist when SteamVR starts, the driver writes the
+built-in defaults there (the values of **[Built-in] Strong**, for both hands), so there is a file to
+edit. It never replaces an existing file. The parameters are described under [Usage](#usage).
+
+The driver checks the file about once a second while SteamVR runs and applies changes right away.
+Keys that are missing use the built-in defaults, and if the file can't be parsed the current
+settings are kept. The log is `~/.local/share/Steam/logs/vrserver.txt`.
 
 How the driver and the app work internally is described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

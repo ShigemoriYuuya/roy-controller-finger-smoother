@@ -44,3 +44,22 @@ jobs:
             dist/*.zip
             dist/SHA256SUMS.txt
           if-no-files-found: error
+
+  linux-driver:
+    runs-on: ubuntu-latest
+    # Build in Valve's Steam Linux Runtime 3 (sniper) SDK, the runtime vrserver runs in, so the .so
+    # only needs the glibc that runtime has
+    container: registry.gitlab.steamos.cloud/steamrt/sniper/sdk:latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build driver
+        run: |
+          cmake -S driver -B driver/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build driver/build -j "$(nproc)"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: RoyFingerSmoother-linux-driver-${{ github.sha }}
+          path: driver/build/roy_finger_smoother
+          if-no-files-found: error

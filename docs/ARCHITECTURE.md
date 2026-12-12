@@ -61,6 +61,10 @@ to be changed, and every application sees the smoothed result.
   up to 3 slots are prepared with templated detours (`HookedUpdateSkeletonComponent<0..2>`).
 - The bit mask of hooked versions is published to the app (`hookedInterfaceMask`, shown as
   `v003+v004+v005` in the status box).
+- **Linux** has no MinHook: the vtable slot itself is repointed to the detour (the page is made
+  writable with `mprotect` just for that store, then restored). Every object sharing that vtable
+  then calls the detour, so on Linux each unique *slot* is hooked once, not each unique function.
+  `Cleanup()` puts the original pointers back.
 
 ### Left / right detection
 
@@ -121,6 +125,13 @@ Numerical check of the filter (extracted unchanged into a test harness, 90 Hz, p
   itself (only `masterEnabled`, `linkLeftRight`, `left`, `right` are read) and publishes it with a
   compare-and-swap on revision 0, so it never overwrites values the app may be writing at the same
   moment. Without a config file, the built-in defaults equal the *Strong* preset.
+- On Linux there is no settings app and no shared memory. `RunFrame` checks
+  `$XDG_CONFIG_HOME/RoyFingerSmoother/config.json` (default `~/.config/...`) about once a second
+  and reloads it when its modification time or size changed. Missing keys use the built-in
+  defaults, a file that can't be parsed keeps the current settings. If the file doesn't exist at
+  `Init`, the driver writes the built-in defaults there (both hands) so there is something to edit.
+  It writes a temporary file and hard-links it into place, so a file that appeared in the meantime
+  is never replaced.
 
 ### Safe shutdown
 
@@ -136,6 +147,9 @@ therefore increments an in-flight counter (`ScopedHookGuard`). `Cleanup()`:
 If threads are still in flight after the timeout, these resources are intentionally leaked (the OS
 reclaims them at exit) and a later `Init()` in the same process is refused. The DLL pins itself
 (`GET_MODULE_HANDLE_EX_FLAG_PIN`) so its code is never unmapped while a detour epilogue runs.
+On Linux the `.so` is linked with `-z nodelete`, which keeps it mapped after `dlclose` for the
+same reason. It also links libstdc++ statically and exports only `HmdDriverFactory`, because
+vrserver runs inside the Steam Linux Runtime, whose C++ runtime can be older than the build host's.
 
 ## Shared memory (IPC contract)
 
