@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.2] - 2026-12-12
+
+### Removed
+- The "start with Windows" option. Use "start with SteamVR" instead; the driver smooths the fingers
+  even when the settings app is not running. A Windows auto start entry left by an older version is
+  removed when the app starts (only when it points to this copy of the app or to a file that no
+  longer exists).
+
+### Changed
+- Turning on "start with SteamVR" now shows a clear message when the app was started inside another
+  app's sandbox (an MSIX package, for example the terminal of a Microsoft Store app). Windows then
+  redirects the settings folder, so SteamVR could never see the registration (error 107).
+- When SteamVR cannot read the registration file (error 107) for another reason, the message now
+  suggests checking security software and that SteamVR and the app run as the same user.
+- Registering with SteamVR retries at most three times and no longer freezes the check box for
+  several seconds. The registration file is only rewritten when its content changes.
+- Uninstalling (or `--unregister-startup`) only removes auto start registrations that belong to this
+  copy of the app, so a second copy (for example a developer build) keeps its own.
+
 ## [1.0.1] - 2026-12-10
 
 ### Fixed
@@ -44,5 +63,6 @@ First public release.
 - Optional auto start with Windows and with SteamVR.
 - Per-user installer (Inno Setup, no administrator rights) and portable zip.
 
+[1.0.2]: https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/releases/tag/v1.0.0

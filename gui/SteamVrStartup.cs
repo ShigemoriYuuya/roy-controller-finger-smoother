@@ -18,6 +18,7 @@ public static class SteamVrStartup
     public const string AppKey = "royfingersmoother.gui";
 
     private const int VRApplication_Utility = 4;
+    private const int VRApplicationError_InvalidManifest = 107;
     private const string IVRApplicationsVersion = "IVRApplications_007";
 
     // IVRApplications_007 の関数テーブル上のインデックス（openvr.h v2.12.14 の宣言順）
@@ -148,6 +149,32 @@ public static class SteamVrStartup
         }
     }
 
+    /// <summary>The exe recorded in our .vrmanifest, or null when there is no manifest.</summary>
+    public static string? ReadRegisteredExe()
+    {
+        try
+        {
+            if (!File.Exists(ManifestPath)) return null;
+            return JsonNode.Parse(File.ReadAllText(ManifestPath))?["applications"]?[0]?["binary_path_windows"]?.GetValue<string>();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Deletes our .vrmanifest file (best effort).</summary>
+    public static void DeleteManifestFile()
+    {
+        try
+        {
+            if (File.Exists(ManifestPath)) File.Delete(ManifestPath);
+        }
+        catch
+        {
+        }
+    }
+
     /// <summary>登録/解除を行う。時間がかかる場合があるのでUIスレッド外から呼ぶこと。</summary>
     public static bool TrySetEnabled(bool enable, out string? error)
     {
@@ -211,10 +238,32 @@ public static class SteamVrStartup
             if (enable)
             {
                 var add = GetTableFn<AddApplicationManifestFn>(table, FnAddApplicationManifest);
-                int addErr = add(ManifestPath, false);
+                // SteamVR reads the file in its own process; if another program still holds it, the read fails.
+                // Wait until it can be read with normal sharing, and retry a few times.
+                int[] retryDelaysMs = { 200, 500 };
+                int addErr = 0;
+                for (int attempt = 0; ; attempt++)
+                {
+                    WaitUntilReadable(ManifestPath, TimeSpan.FromSeconds(1));
+                    addErr = add(ManifestPath, false);
+                    if (addErr == 0) break;
+                    ConfigStorage.Log($"SteamVR: AddApplicationManifest failed with {addErr} (attempt {attempt + 1}).");
+                    if (attempt >= retryDelaysMs.Length) break;  // no wait after the last attempt
+                    System.Threading.Thread.Sleep(retryDelaysMs[attempt]);
+                }
                 if (addErr != 0)
                 {
                     error = Loc.Format("S.Svr.AddFailed", addErr);
+                    if (AppDataVirtualization.IsVirtualized())
+                    {
+                        // Our AppData writes are redirected into another app's MSIX package, where SteamVR cannot see them.
+                        error += "\n\n" + Loc.Get("S.Msg.Virtualized");
+                    }
+                    else if (addErr == VRApplicationError_InvalidManifest)
+                    {
+                        // 107 = InvalidManifest: vrserver could not open or parse the file.
+                        error += "\n\n" + Loc.Get("S.Msg.ManifestUnreadable");
+                    }
                     return false;
                 }
                 int autoErr = setAuto(AppKey, true);
@@ -264,6 +313,25 @@ public static class SteamVrStartup
         }
     }
 
+    /// <summary>Waits (up to the timeout) until the file can be opened for reading while allowing only other readers.</summary>
+    private static void WaitUntilReadable(string path, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (true)
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (DateTime.UtcNow >= deadline) return;
+                System.Threading.Thread.Sleep(100);
+            }
+        }
+    }
+
     private static bool TryWriteManifest(string exePath, out string? error)
     {
         error = null;
@@ -300,9 +368,26 @@ public static class SteamVrStartup
                 }
             };
             Directory.CreateDirectory(ConfigStorage.ConfigDirectory);
+            // Plain UTF-8 (no \uXXXX escapes, no BOM), like SteamVR's own manifests.
+            string json = manifest.ToJsonString(new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            });
+
+            // Do not rewrite an identical file: a freshly written file is often held by antivirus software
+            // for a moment, and SteamVR then fails to read it ("Unable to read manifest").
+            try
+            {
+                if (File.Exists(ManifestPath) && File.ReadAllText(ManifestPath) == json) return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+
             // SteamVR が読み込み中に書きかけの内容を読まないよう、一時ファイル経由で置き換える
             string tmpPath = ManifestPath + ".tmp";
-            File.WriteAllText(tmpPath, manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            File.WriteAllText(tmpPath, json, new System.Text.UTF8Encoding(false));
             File.Move(tmpPath, ManifestPath, overwrite: true);
             return true;
         }
@@ -337,4 +422,76 @@ public static class SteamVrStartup
 
     private static T GetTableFn<T>(IntPtr table, int index) where T : Delegate =>
         Marshal.GetDelegateForFunctionPointer<T>(Marshal.ReadIntPtr(table, index * IntPtr.Size));
+}
+
+/// <summary>
+/// Detects when this process runs inside another app's MSIX package (for example when it was started from a
+/// Microsoft Store app's terminal). Windows then silently redirects NEW files and folders under %APPDATA% into
+/// %LOCALAPPDATA%\Packages\(package)\LocalCache, and HKCU writes into a private registry, so SteamVR and
+/// Windows never see the auto start registrations.
+/// Only things that do not exist yet are redirected (writes into a real folder that already exists go to the
+/// real disk), so the check creates a brand-new probe folder and asks where it really ended up.
+/// </summary>
+public static class AppDataVirtualization
+{
+    private const uint FILE_READ_ATTRIBUTES = 0x80;
+    private const uint FILE_SHARE_ALL = 0x7;
+    private const uint OPEN_EXISTING = 3;
+    private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(
+        string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(
+        Microsoft.Win32.SafeHandles.SafeFileHandle hFile, System.Text.StringBuilder lpszFilePath, uint cchFilePath, uint dwFlags);
+
+    private static bool? s_cached;
+
+    public static bool IsVirtualized()
+    {
+        if (s_cached.HasValue) return s_cached.Value;
+        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        if (string.IsNullOrEmpty(appData) || appData.Contains(@"\Packages\", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;  // unusual setup; do not guess
+        }
+        string probe = Path.Combine(appData, $".RoyFingerSmoother_probe_{Environment.ProcessId}_{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(probe);
+            string? finalPath = null;
+            using (var handle = CreateFileW(probe, FILE_READ_ATTRIBUTES, FILE_SHARE_ALL, IntPtr.Zero,
+                       OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero))
+            {
+                if (!handle.IsInvalid)
+                {
+                    var sb = new System.Text.StringBuilder(1024);
+                    uint len = GetFinalPathNameByHandleW(handle, sb, (uint)sb.Capacity, 0);
+                    if (len > 0 && len < sb.Capacity) finalPath = sb.ToString();
+                }
+            }
+            if (finalPath == null) return false;  // not cached: a later call may succeed
+            bool result = finalPath.Contains(@"\Packages\", StringComparison.OrdinalIgnoreCase) &&
+                          finalPath.Contains(@"\LocalCache\", StringComparison.OrdinalIgnoreCase);
+            s_cached = result;
+            return result;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(probe)) Directory.Delete(probe);
+            }
+            catch
+            {
+            }
+        }
+    }
 }

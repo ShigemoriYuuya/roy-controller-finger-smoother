@@ -39,7 +39,6 @@
     <sys:String x:Key="S.Manage.Down">▼ Down</sys:String>
     <sys:String x:Key="S.Manage.Delete">Delete</sys:String>
     <sys:String x:Key="S.Startup.Header">Auto start / maintenance</sys:String>
-    <sys:String x:Key="S.Startup.Windows">Start minimized in the notification area when Windows starts</sys:String>
     <sys:String x:Key="S.Startup.SteamVr">Start automatically with SteamVR (minimized)</sys:String>
     <sys:String x:Key="S.Startup.Note">* Same as SteamVR "Settings > Startup / Shutdown > Choose startup overlay apps".</sys:String>
     <sys:String x:Key="S.OpenFolder">Open settings folder</sys:String>
@@ -107,9 +106,7 @@
     <sys:String x:Key="S.Msg.DeleteTitle">Delete preset</sys:String>
     <sys:String x:Key="S.Msg.DeleteConfirm">Delete "{0}"? This cannot be undone.&#10;(The current finger settings will not change.)</sys:String>
     <sys:String x:Key="S.Msg.OpenFolderFailed">Could not open the settings folder.&#10;{0}</sys:String>
-    <sys:String x:Key="S.Msg.AutoStartFailed">Failed to change the Windows auto start setting.</sys:String>
     <sys:String x:Key="S.Msg.SteamVrStartupFailed">Failed to change the SteamVR auto start setting.</sys:String>
-    <sys:String x:Key="S.Msg.RunKeyOpenFailed">Could not open the registry key for auto start.</sys:String>
     <sys:String x:Key="S.Msg.DotnetRun">Auto start cannot be registered when launched via "dotnet run". Please use the built RoyFingerSmoother.exe.</sys:String>
 
     <!-- SteamVR auto start -->
@@ -132,4 +129,6 @@
     <sys:String x:Key="S.ConfigError.Exit">Exit</sys:String>
     <sys:String x:Key="S.Msg.CorruptBackedUp">The settings file was damaged and could not be read. It was copied to {0} in the settings folder, and the app started with the default values.&#10;{1}</sys:String>
     <sys:String x:Key="S.Msg.ReloadFailed">The settings file still cannot be read. Nothing has been saved. Please try again later.</sys:String>
+    <sys:String x:Key="S.Msg.Virtualized">This app is running inside another app's sandbox (MSIX package; for example it was started from a Microsoft Store app or its terminal). Windows redirects its settings files there, so SteamVR cannot see the auto start registration.&#10;&#10;Quit the app from the tray icon, then start it again from the Start menu or File Explorer, and try again.</sys:String>
+    <sys:String x:Key="S.Msg.ManifestUnreadable">SteamVR could not read the registration file (roy_finger_smoother.vrmanifest). Check whether security software is blocking it, and whether SteamVR and this app run as the same Windows user with the same privileges.</sys:String>
 </ResourceDictionary>

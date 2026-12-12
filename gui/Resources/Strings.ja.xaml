@@ -39,7 +39,6 @@
     <sys:String x:Key="S.Manage.Down">▼ 下へ</sys:String>
     <sys:String x:Key="S.Manage.Delete">削除</sys:String>
     <sys:String x:Key="S.Startup.Header">自動起動・メンテナンス</sys:String>
-    <sys:String x:Key="S.Startup.Windows">Windows起動時にタスクバー通知領域へ最小化して自動起動する</sys:String>
     <sys:String x:Key="S.Startup.SteamVr">SteamVR 起動時に自動で起動する（最小化して常駐）</sys:String>
     <sys:String x:Key="S.Startup.Note">※ SteamVR の「設定 → スタートアップ / シャットダウン → 起動時のオーバーレイアプリを選択」と同じ設定です。</sys:String>
     <sys:String x:Key="S.OpenFolder">設定フォルダを開く</sys:String>
@@ -107,9 +106,7 @@
     <sys:String x:Key="S.Msg.DeleteTitle">プリセットの削除</sys:String>
     <sys:String x:Key="S.Msg.DeleteConfirm">「{0}」を削除します。元に戻せません。よろしいですか？&#10;（現在の指の設定値は変わりません）</sys:String>
     <sys:String x:Key="S.Msg.OpenFolderFailed">設定フォルダを開けませんでした。&#10;{0}</sys:String>
-    <sys:String x:Key="S.Msg.AutoStartFailed">自動起動の設定に失敗しました。</sys:String>
     <sys:String x:Key="S.Msg.SteamVrStartupFailed">SteamVR の自動起動の設定に失敗しました。</sys:String>
-    <sys:String x:Key="S.Msg.RunKeyOpenFailed">自動起動用のレジストリキーを開けませんでした。</sys:String>
     <sys:String x:Key="S.Msg.DotnetRun">dotnet run 経由の起動では自動起動を登録できません。ビルド済みの RoyFingerSmoother.exe から設定してください。</sys:String>
 
     <!-- SteamVR 自動起動 -->
@@ -132,4 +129,6 @@
     <sys:String x:Key="S.ConfigError.Exit">終了</sys:String>
     <sys:String x:Key="S.Msg.CorruptBackedUp">設定ファイルが壊れていて読めませんでした。設定フォルダの {0} に退避し、初期値で起動しました。&#10;{1}</sys:String>
     <sys:String x:Key="S.Msg.ReloadFailed">設定ファイルはまだ読めません。何も保存していません。しばらくしてからもう一度お試しください。</sys:String>
+    <sys:String x:Key="S.Msg.Virtualized">このアプリは、ほかのアプリのサンドボックス（MSIX パッケージ。Microsoft Store 版のアプリや、そのターミナルから起動した場合など）の中で動いています。Windows が設定ファイルをそちらに振り替えるため、SteamVR から自動起動の登録が見えません。&#10;&#10;トレイアイコンからアプリを終了し、スタートメニューかエクスプローラーから起動し直してから、もう一度お試しください。</sys:String>
+    <sys:String x:Key="S.Msg.ManifestUnreadable">SteamVR が登録用ファイル（roy_finger_smoother.vrmanifest）を読めませんでした。セキュリティソフトがブロックしていないか、SteamVR とこのアプリが同じ Windows ユーザー・同じ権限で動いているかを確認してください。</sys:String>
 </ResourceDictionary>

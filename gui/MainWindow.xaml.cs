@@ -15,6 +15,8 @@ namespace FingerSmootherGui;
 
 public partial class MainWindow : Window
 {
+    // Windows auto start (HKCU Run) was removed in 1.0.2; SteamVR auto start covers the use case, and a Run entry
+    // written from a sandboxed process (MSIX virtualization) silently never worked. Only clean-up code remains.
     private const string RunRegistryKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunAppValueName = "RoyControllerFingerSmoother";
 
@@ -189,8 +191,9 @@ public partial class MainWindow : Window
 
         Application.Current.SessionEnding += OnSessionEnding;
 
-        // exe を移動した場合でも自動起動が壊れないよう、登録済みのパスを現在の exe に合わせる
-        RefreshAutoStartPathIfStale();
+        // Windows auto start was removed in 1.0.2: drop an entry left by an older version (only our own)
+        RemoveLegacyAutoStartIfOwned();
+        // exe を移動した場合でも SteamVR の自動起動が壊れないよう、登録済みのパスを現在の exe に合わせる
         SteamVrStartup.RefreshManifestPathIfStale();
         SyncStartupChecks();
         SyncUiFromConfig();
@@ -505,7 +508,6 @@ public partial class MainWindow : Window
     {
         bool prev = _suppressUiEvents;
         _suppressUiEvents = true;
-        AutoStartCheck.IsChecked = IsAutoStartEnabled();
         if (SteamVrStartupCheck.IsEnabled)  // 登録処理の実行中は上書きしない
         {
             SteamVrStartupCheck.IsChecked = SteamVrStartup.IsEnabledCached();
@@ -1023,24 +1025,26 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnAutoStartChanged(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// When this process runs inside another app's MSIX package, the SteamVR registration would land in a private
+    /// copy of AppData that SteamVR never reads. Explain instead of pretending it worked.
+    /// </summary>
+    private bool RefuseWhenVirtualized(CheckBox box)
     {
-        if (_suppressUiEvents || !IsLoaded) return;
-        bool want = AutoStartCheck.IsChecked == true;
-        if (!SetAutoStart(want, out string? error))
-        {
-            _suppressUiEvents = true;
-            AutoStartCheck.IsChecked = IsAutoStartEnabled();
-            _suppressUiEvents = false;
-            MessageBox.Show(this, error ?? Loc.Get("S.Msg.AutoStartFailed"),
-                Loc.Get("S.AppName"), MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
+        if (!AppDataVirtualization.IsVirtualized()) return false;
+        _suppressUiEvents = true;
+        box.IsChecked = false;
+        _suppressUiEvents = false;
+        MessageBox.Show(this, Loc.Get("S.Msg.Virtualized"),
+            Loc.Get("S.AppName"), MessageBoxButton.OK, MessageBoxImage.Warning);
+        return true;
     }
 
     private async void OnSteamVrStartupChanged(object sender, RoutedEventArgs e)
     {
         if (_suppressUiEvents || !IsLoaded) return;
         bool want = SteamVrStartupCheck.IsChecked == true;
+        if (want && RefuseWhenVirtualized(SteamVrStartupCheck)) return;
 
         SteamVrStartupCheck.IsEnabled = false;
         string? error = null;
@@ -1058,34 +1062,8 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Windows 自動起動が有効で、登録されている exe がもう存在しない場合に現在の exe で書き直す</summary>
-    private static void RefreshAutoStartPathIfStale()
-    {
-        try
-        {
-            string? exePath = Environment.ProcessPath;
-            if (string.IsNullOrEmpty(exePath) ||
-                exePath.EndsWith("dotnet.exe", StringComparison.OrdinalIgnoreCase)) return;
-
-            using var key = Registry.CurrentUser.OpenSubKey(RunRegistryKeyPath, true);
-            if (key?.GetValue(RunAppValueName) is not string current) return;
-
-            // 登録済みの exe がまだ存在する場合は上書きしない
-            // （開発用と配布用など複数の exe を併用していても、意図した登録を勝手に切り替えない）
-            string? registeredExe = ExtractExePathFromCommand(current);
-            if (string.IsNullOrEmpty(registeredExe) || !System.IO.File.Exists(registeredExe))
-            {
-                key.SetValue(RunAppValueName, $"\"{exePath}\" --minimized");
-            }
-        }
-        catch
-        {
-            // 失敗しても既存の登録はそのまま
-        }
-    }
-
     /// <summary>"C:\path\app.exe" --args 形式のコマンドラインから exe のパスを取り出す</summary>
-    private static string? ExtractExePathFromCommand(string command)
+    internal static string? ExtractExePathFromCommand(string command)
     {
         command = command.Trim();
         if (command.StartsWith('"'))
@@ -1097,45 +1075,22 @@ public partial class MainWindow : Window
         return space > 0 ? command[..space] : command;
     }
 
-    private static bool IsAutoStartEnabled()
+    /// <summary>
+    /// Removes the Windows auto start entry of an older version when it belongs to this copy (this exe, or an exe
+    /// that no longer exists). An entry of another copy that still exists is left alone. Failures are ignored.
+    /// </summary>
+    internal static void RemoveLegacyAutoStartIfOwned()
     {
-        using var key = Registry.CurrentUser.OpenSubKey(RunRegistryKeyPath, false);
-        return key?.GetValue(RunAppValueName) != null;
-    }
-
-    internal static bool SetAutoStart(bool enable, out string? error)
-    {
-        error = null;
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(RunRegistryKeyPath, true);
-            if (key == null)
-            {
-                error = Loc.Get("S.Msg.RunKeyOpenFailed");
-                return false;
-            }
-            if (enable)
-            {
-                string? exePath = Environment.ProcessPath;
-                if (string.IsNullOrEmpty(exePath) ||
-                    exePath.EndsWith("dotnet.exe", StringComparison.OrdinalIgnoreCase))
-                {
-                    // dotnet run 実行時に dotnet.exe 自体を登録してしまう事故を防ぐ
-                    error = Loc.Get("S.Msg.DotnetRun");
-                    return false;
-                }
-                key.SetValue(RunAppValueName, $"\"{exePath}\" --minimized");
-            }
-            else
-            {
-                key.DeleteValue(RunAppValueName, false);
-            }
-            return true;
+            if (key?.GetValue(RunAppValueName) is not string command) return;
+            if (!App.BelongsToThisCopy(ExtractExePathFromCommand(command))) return;
+            key.DeleteValue(RunAppValueName, false);
+            ConfigStorage.Log("Removed the Windows auto start entry of an older version (no longer supported).");
         }
-        catch (Exception ex)
+        catch
         {
-            error = ex.Message;
-            return false;
         }
     }
 }

@@ -45,7 +45,7 @@ It consists of two parts:
 - Built-in presets **Strong** and **Weak**, plus up to 32 of your own presets. Switch them from the
   app or the tray icon.
 - English and Japanese user interface (switchable without restart).
-- Optional auto start with Windows or with SteamVR.
+- Optional auto start with SteamVR.
 
 ## Requirements
 
@@ -70,7 +70,7 @@ Click **More info** → **Run anyway**. You can check that the file is the one p
 comparing its hash with `SHA256SUMS.txt` from the same release:
 
 ```powershell
-Get-FileHash .\RoyFingerSmoother-Setup-v1.0.1-win-x64.exe -Algorithm SHA256
+Get-FileHash .\RoyFingerSmoother-Setup-v1.0.2-win-x64.exe -Algorithm SHA256
 ```
 
 Updating: just run a newer installer (close SteamVR first). Your settings and presets are kept.
@@ -108,7 +108,7 @@ When SteamVR is running and the controllers are on, the status box at the top tu
 - Closing the window with **[X]** keeps it running in the notification area (tray). Right-click
   the tray icon to switch presets or exit. The driver keeps smoothing with the last settings even
   when the app is closed.
-- **Settings** tab: language, user presets, auto start with Windows / SteamVR, open settings folder,
+- **Settings** tab: language, user presets, auto start with SteamVR, open settings folder,
   reset to defaults.
 
 Settings are stored in `%APPDATA%\RoyFingerSmoother\config.json`. Before the first save of each run,

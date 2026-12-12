@@ -80,9 +80,8 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\gui\{#AppExe}"; Tasks: deskto
 [Run]
 Filename: "{app}\gui\{#AppExe}"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent
 
-[UninstallDelete]
-; The SteamVR app manifest is always removed, even when the user keeps the settings
-Type: files; Name: "{userappdata}\RoyFingerSmoother\roy_finger_smoother.vrmanifest"
+; The SteamVR app manifest is removed by "RoyFingerSmoother.exe --unregister-startup" (see [Code]),
+; only when it belongs to this installation; a developer build that shares the same AppKey keeps its registration.
 
 [Code]
 const

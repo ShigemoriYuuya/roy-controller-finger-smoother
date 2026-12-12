@@ -43,22 +43,30 @@ public partial class App : Application
         }
         if (HasArg("--unregister-startup"))
         {
-            // Remove both auto start registrations (SteamVR and Windows). Failures are ignored on purpose:
-            // the uninstaller must not stop because SteamVR is missing or the app was never registered.
-            // OpenVR is only initialized when something is actually registered, and a broken SteamVR
-            // install cannot hang the uninstaller longer than the timeout.
-            if (SteamVrStartup.IsRegisteredAnywhere())
+            // Remove the auto start registrations that belong to this copy of the app (SteamVR and Windows).
+            // A registration that points to another copy which still exists (for example a developer build next to
+            // the installed one; both use the same AppKey / Run value name) is left alone.
+            // Failures are ignored on purpose: the uninstaller must not stop because SteamVR is missing or the
+            // app was never registered. OpenVR is only initialized when something is actually registered, and a
+            // broken SteamVR install cannot hang the uninstaller longer than the timeout.
+            if (BelongsToThisCopy(SteamVrStartup.ReadRegisteredExe()))
             {
-                try
+                if (SteamVrStartup.IsRegisteredAnywhere())
                 {
-                    System.Threading.Tasks.Task.Run(() => SteamVrStartup.TrySetEnabled(false, out _))
-                        .Wait(TimeSpan.FromSeconds(8));
+                    try
+                    {
+                        System.Threading.Tasks.Task.Run(() => SteamVrStartup.TrySetEnabled(false, out _))
+                            .Wait(TimeSpan.FromSeconds(8));
+                    }
+                    catch
+                    {
+                    }
                 }
-                catch
-                {
-                }
+                // Also when SteamVR could not be reached: the file is ours (the installer no longer deletes it blindly).
+                SteamVrStartup.DeleteManifestFile();
             }
-            FingerSmootherGui.MainWindow.SetAutoStart(false, out _);
+            // Windows auto start entry left by an older version (1.0.1 or earlier)
+            FingerSmootherGui.MainWindow.RemoveLegacyAutoStartIfOwned();
             Shutdown(0);
             return;
         }
@@ -138,6 +146,29 @@ public partial class App : Application
             null,
             Timeout.Infinite,
             executeOnlyOnce: true);
+    }
+
+    /// <summary>
+    /// True if a registration recorded for <paramref name="registeredExe"/> may be removed by this copy:
+    /// nothing recorded, this exe itself, or an exe that no longer exists (an orphan).
+    /// </summary>
+    internal static bool BelongsToThisCopy(string? registeredExe)
+    {
+        if (string.IsNullOrEmpty(registeredExe)) return true;
+        string? self = Environment.ProcessPath;
+        try
+        {
+            if (!string.IsNullOrEmpty(self) && string.Equals(
+                    System.IO.Path.GetFullPath(registeredExe), System.IO.Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            return !System.IO.File.Exists(registeredExe);
+        }
+        catch
+        {
+            return true;  // an unreadable path cannot belong to another working copy
+        }
     }
 
     private static bool SignalNamedEvent(string name)

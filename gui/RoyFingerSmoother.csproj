@@ -14,7 +14,7 @@
     <RootNamespace>FingerSmootherGui</RootNamespace>
     <Product>Roy Controller Finger Smoother</Product>
     <AssemblyTitle>Roy Controller Finger Smoother</AssemblyTitle>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <Deterministic>true</Deterministic>
   </PropertyGroup>
   <!-- Release binaries must not embed local paths (PDB path etc.) -->

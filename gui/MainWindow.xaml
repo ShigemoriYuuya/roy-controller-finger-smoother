@@ -150,10 +150,6 @@
 
                         <GroupBox Header="{DynamicResource S.Startup.Header}" Padding="8,6,8,8">
                             <StackPanel>
-                                <CheckBox x:Name="AutoStartCheck"
-                                          Content="{DynamicResource S.Startup.Windows}"
-                                          Margin="0,0,0,10"
-                                          Checked="OnAutoStartChanged" Unchecked="OnAutoStartChanged" />
                                 <CheckBox x:Name="SteamVrStartupCheck"
                                           Content="{DynamicResource S.Startup.SteamVr}"
                                           Margin="0,0,0,4"
