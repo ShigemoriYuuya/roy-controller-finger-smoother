@@ -245,6 +245,13 @@ constexpr float kDeadzoneSettleCutoffHz = 0.4f;
 constexpr float kMaxFilterDt = 0.1f;
 constexpr float kNominalDt = 1.0f / 90.0f;
 
+bool IsFiniteTransform(const vr::VRBoneTransform_t& t) {
+    return std::isfinite(t.orientation.w) && std::isfinite(t.orientation.x) &&
+           std::isfinite(t.orientation.y) && std::isfinite(t.orientation.z) &&
+           std::isfinite(t.position.v[0]) && std::isfinite(t.position.v[1]) &&
+           std::isfinite(t.position.v[2]);
+}
+
 struct BoneFilterState {
     bool initialized = false;
     vr::VRBoneTransform_t prevTransform{};
@@ -311,6 +318,13 @@ struct BoneFilterState {
                 alpha * (target.position.v[i] - prevTransform.position.v[i]);
         }
         out.position.v[3] = target.position.v[3];
+
+        // A non-finite input (or a result that overflowed) would stay in the filter state forever:
+        // pass this frame through unchanged and start over from the next one
+        if (!IsFiniteTransform(out)) {
+            initialized = false;
+            return target;
+        }
 
         prevTransform = out;
         prevSpeed = filteredSpeed;
