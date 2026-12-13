@@ -64,8 +64,8 @@ english.VrPathRegMissing=SteamVR was not found, so the driver could not be regis
 japanese.VrPathRegMissing=SteamVR が見つからないため、ドライバーを登録できませんでした。%n%nSteamVR をインストールしてから、このセットアップをもう一度実行してください。%nドライバーのフォルダ: %1
 english.VrPathRegFailed=Registering the driver with SteamVR failed (vrpathreg exit code %1).%n%nRun this setup again after restarting your PC.
 japanese.VrPathRegFailed=SteamVR へのドライバー登録に失敗しました（vrpathreg 終了コード %1）。%n%nPC を再起動してから、このセットアップをもう一度実行してください。
-english.DeleteSettings=Also delete your saved settings and presets?%n%n%1%n%nChoose "No" to keep them for a future reinstall.
-japanese.DeleteSettings=保存済みの設定とプリセットも削除しますか？%n%n%1%n%n再インストール時に使う場合は「いいえ」を選んでください。
+english.DeleteSettings=Also delete your saved settings and presets?%n%n%1%n%nThese settings are shared by every copy of the app on this PC (for example a portable copy). Choose "No" to keep them for a future reinstall or for another copy.
+japanese.DeleteSettings=保存済みの設定とプリセットも削除しますか？%n%n%1%n%nこの設定は、この PC にあるすべてのコピー（ポータブル版など）で共通です。再インストール時やほかのコピーで使う場合は「いいえ」を選んでください。
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -312,6 +312,34 @@ begin
   Result := WaitForSteamVRClosed;
 end;
 
+{ Deletes only the files the settings app writes (settings, backups, logs), then the folder if it is
+  empty. Not DelTree: the folder also holds the SteamVR app manifest of whichever copy registered the
+  auto start (possibly another copy), which only "--unregister-startup" of its owner may remove. }
+procedure DeleteSettingsFiles(const Dir: String);
+var
+  FindRec: TFindRec;
+begin
+  DeleteFile(Dir + '\config.json');
+  DeleteFile(Dir + '\config.bak.json');
+  DeleteFile(Dir + '\config.json.tmp');
+  DeleteFile(Dir + '\gui.log');
+  DeleteFile(Dir + '\gui.log.old');
+  { Left over if the settings app stopped while writing the manifest (the manifest itself is not ours to delete) }
+  DeleteFile(Dir + '\roy_finger_smoother.vrmanifest.tmp');
+  if FindFirst(Dir + '\config.corrupt_*.json', FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+          DeleteFile(Dir + '\' + FindRec.Name);
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+  RemoveDir(Dir);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Code: Integer;
@@ -334,7 +362,7 @@ begin
     begin
       if MsgBox(FmtMessage(CustomMessage('DeleteSettings'), [SettingsDir]),
           mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
-        DelTree(SettingsDir, True, True, True);
+        DeleteSettingsFiles(SettingsDir);
     end;
   end;
 end;

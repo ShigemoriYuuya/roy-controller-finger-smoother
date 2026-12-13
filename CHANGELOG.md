@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.3] - 2026-12-13
 
 ### Added
 - Linux support for the driver (`driver_roy_finger_smoother.so` in `bin/linux64/`, or
@@ -19,8 +19,47 @@ and this project uses [Semantic Versioning](https://semver.org/).
   filter result that overflowed, stayed in that bone's filter state, and every later frame of the
   bone came out as NaN until SteamVR was restarted. Such a frame is now passed through unchanged
   and the bone's filter starts over from the next frame.
+- Driver shutdown: the hooks' trampolines are no longer released when SteamVR shuts the driver down.
+  A thread that had just read one, but had not yet been counted as running a hook, could jump into
+  freed memory. A second `Init()` in the same `vrserver.exe` is now refused instead.
+- Driver start: if enabling the hooks failed half way, the hooks already enabled stayed active
+  while the settings were released. A failed start now undoes them the same way as a shutdown, and
+  the DLL is pinned before any hook is enabled (the hooks are not installed if that fails).
+- Linux: restoring a vtable slot no longer overwrites a pointer another component stored there,
+  and slots that could not be restored are remembered instead of forgotten.
+- Windows: the driver no longer writes its `config.json` values into the shared memory at startup.
+  With two writers, settings the app sent at the same moment could be lost. The app is now the only
+  writer; values read from shared memory are clamped like those from `config.json`.
+- Reading `config.json` can no longer throw out of the driver (for example on an access error), a
+  file that isn't a JSON object is rejected, and on Linux a file that couldn't be read is retried
+  instead of being treated as missing.
+- A rotation whose components are so large that they overflowed when squared became a zero
+  quaternion. Normalization is now done in double, and a rotation with no usable direction is passed
+  through like a non-finite one.
+- Turning the master switch off and on again resumed every finger from the pose it had when it was
+  turned off. Each finger now starts from its current pose.
+- Uninstall, "also delete settings": deleted the whole settings folder, including the SteamVR
+  auto start file of another copy (for example a portable copy). Only the settings app's own files
+  (settings, backups, logs) are deleted now, and the folder only if it is then empty.
+- Removing the SteamVR auto start (uninstall, or an orphaned entry at start) treated a registration
+  it could not read, or an exe it could not check, as its own. Such registrations are now left
+  alone. When SteamVR cannot be reached in time, the registration file is kept instead of deleted.
+- Turning the SteamVR auto start on replaced the registration file before SteamVR was asked; if a
+  later step failed, the previous file is now put back.
+- Settings app: typing `NaN` or `Infinity` into a number box is rejected, and a value from
+  `config.json` outside a slider's range is no longer changed when another setting of the same
+  finger is edited, or when its number box is only clicked. A number box shows such a value exactly
+  (for example `0.15`, not `0.2`).
+- Build: a downloaded header that does not match its pinned SHA-256 always stops the build, even if
+  the bad file cannot be deleted.
 
 ### Changed
+- A non-finite input frame is also caught before the filter runs, so the filter is never initialized
+  from a NaN and smoothing resumes from the first finite frame.
+- README: a "Known limitation" note on the index-finger jumps at trigger touch and at 25% pull,
+  which come from SteamVR's hand-pose logic (see issue #3).
+- README: a new "Overview" section on what the tool can and cannot do, and a second comparison
+  video (use in VRChat).
 - The build checks the downloaded `openvr_driver.h` and `json.hpp` against pinned SHA-256 hashes
   (instead of looking for a marker string), and fetches MinHook by commit instead of by tag.
 
@@ -83,6 +122,7 @@ First public release.
 - Optional auto start with Windows and with SteamVR.
 - Per-user installer (Inno Setup, no administrator rights) and portable zip.
 
+[1.0.3]: https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/releases/tag/v1.0.0

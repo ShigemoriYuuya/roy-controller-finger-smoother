@@ -170,8 +170,28 @@ public sealed class FingerCard : Border
         private readonly TextBox _box;
         private readonly string _format;
         private bool _updating;
+        // The value this row stands for. A value loaded from config.json may be outside the slider's range
+        // (or between its ticks); it is kept as it is until the user edits this row, so editing another
+        // setting of the card does not silently change it.
+        private double _value;
 
-        public double Value => _slider.Value;
+        public double Value => _value;
+
+        /// <summary>
+        /// Text for a value. Uses the row's format, but when that would show a different number (0.15 as "0.2"),
+        /// shows up to 3 decimals instead, so the box does not hide a value loaded from config.json.
+        /// </summary>
+        private string FormatValue(double v)
+        {
+            string text = v.ToString(_format, CultureInfo.InvariantCulture);
+            string number = text.Replace("°", "");
+            if (!double.TryParse(number, NumberStyles.Float, CultureInfo.InvariantCulture, out double shown) ||
+                Math.Abs(shown - v) > 1e-6)
+            {
+                text = v.ToString("0.0##", CultureInfo.InvariantCulture) + (_format.EndsWith("°") ? "°" : "");
+            }
+            return text;
+        }
 
         public SliderRow(string labelKey, double min, double max, double step, string format, Action onChanged)
         {
@@ -212,9 +232,16 @@ public sealed class FingerCard : Border
             _slider.ValueChanged += (_, _) =>
             {
                 if (_updating) return;
+                _value = _slider.Value;
                 _updating = true;
-                _box.Text = _slider.Value.ToString(_format, CultureInfo.InvariantCulture);
-                _updating = false;
+                try
+                {
+                    _box.Text = FormatValue(_slider.Value);
+                }
+                finally
+                {
+                    _updating = false;
+                }
                 onChanged();
             };
 
@@ -225,26 +252,49 @@ public sealed class FingerCard : Border
             };
         }
 
+        /// <summary>Shows a value (from a preset or config.json) without changing it. Non-finite values are ignored.</summary>
         public void SetValue(double val)
         {
+            if (!double.IsFinite(val)) return;
+            _value = val;
             _updating = true;
-            _slider.Value = Math.Clamp(val, _slider.Minimum, _slider.Maximum);
-            _box.Text = _slider.Value.ToString(_format, CultureInfo.InvariantCulture);
-            _updating = false;
+            try
+            {
+                _slider.Value = Math.Clamp(val, _slider.Minimum, _slider.Maximum);
+                _box.Text = FormatValue(val);
+            }
+            finally
+            {
+                _updating = false;
+            }
         }
 
         private void CommitTextBox(Action onChanged)
         {
             if (_updating) return;
+            // Focus left the box (or Enter was pressed) without an edit: keep the value as it is, so a value
+            // outside the slider's range is not changed by just clicking into the box.
+            if (_box.Text.Trim() == FormatValue(_value)) return;
             string cleaned = _box.Text.Replace("°", "").Trim();
-            if (double.TryParse(cleaned, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed))
+            // double.TryParse accepts "NaN" and "Infinity"; only finite numbers are taken. A typed value is
+            // limited to the slider's range.
+            if (double.TryParse(cleaned, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) &&
+                double.IsFinite(parsed))
             {
-                SetValue(parsed);
+                SetValue(Math.Clamp(parsed, _slider.Minimum, _slider.Maximum));
                 onChanged();
             }
             else
             {
-                _box.Text = _slider.Value.ToString(_format, CultureInfo.InvariantCulture);
+                _updating = true;
+                try
+                {
+                    _box.Text = FormatValue(_value);
+                }
+                finally
+                {
+                    _updating = false;
+                }
             }
         }
     }

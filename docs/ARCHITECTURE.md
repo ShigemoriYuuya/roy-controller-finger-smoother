@@ -64,7 +64,9 @@ to be changed, and every application sees the smoothed result.
 - **Linux** has no MinHook: the vtable slot itself is repointed to the detour (the page is made
   writable with `mprotect` just for that store, then restored). Every object sharing that vtable
   then calls the detour, so on Linux each unique *slot* is hooked once, not each unique function.
-  `Cleanup()` puts the original pointers back.
+  Each store is a compare-and-swap, so a pointer another component put there meanwhile is never
+  overwritten. `Cleanup()` puts the original pointers back the same way; a slot that cannot be
+  restored keeps our detour, which then only passes calls through.
 
 ### Left / right detection
 
@@ -121,17 +123,20 @@ Numerical check of the filter (extracted unchanged into a test harness, 90 Hz, p
   shared memory with a **seqlock**: the revision is read, the payload copied, the revision read
   again; the copy is used only if both revisions are equal and even (odd = the app is writing).
   The hook itself only copies the active settings under a mutex and never blocks on the app.
-- When SteamVR starts before the app, the driver loads `%APPDATA%\RoyFingerSmoother\config.json`
-  itself (only `masterEnabled`, `linkLeftRight`, `left`, `right` are read) and publishes it with a
-  compare-and-swap on revision 0, so it never overwrites values the app may be writing at the same
-  moment. Without a config file, the built-in defaults equal the *Strong* preset.
+- At `Init` the driver loads `%APPDATA%\RoyFingerSmoother\config.json` itself (only
+  `masterEnabled`, `linkLeftRight`, `left`, `right` are read) and keeps those values in its own
+  memory, so they apply when SteamVR starts before the app. It never writes the settings part of
+  the shared memory: the app is its only writer, and the driver switches to the app's values as
+  soon as a stable revision is there. Values read from shared memory are clamped to the same
+  ranges as the JSON values (a non-finite number falls back to the default). Without a config
+  file, or if it can't be read, the built-in defaults equal the *Strong* preset.
 - On Linux there is no settings app and no shared memory. `RunFrame` checks
   `$XDG_CONFIG_HOME/RoyFingerSmoother/config.json` (default `~/.config/...`) about once a second
   and reloads it when its modification time or size changed. Missing keys use the built-in
-  defaults, a file that can't be parsed keeps the current settings. If the file doesn't exist at
-  `Init`, the driver writes the built-in defaults there (both hands) so there is something to edit.
-  It writes a temporary file and hard-links it into place, so a file that appeared in the meantime
-  is never replaced.
+  defaults, a file that can't be read or parsed keeps the current settings and is tried again a
+  second later. If the file doesn't exist at `Init`, the driver writes the built-in defaults there
+  (both hands) so there is something to edit. It writes a new temporary file (`O_EXCL`) and
+  hard-links it into place, so a file that appeared in the meantime is never replaced.
 
 ### Safe shutdown
 
@@ -142,11 +147,17 @@ therefore increments an in-flight counter (`ScopedHookGuard`). `Cleanup()`:
 2. always waits a short grace period (threads may be preempted between the detour entry and the
    counter increment),
 3. waits up to 500 ms for the counter to reach 0,
-4. only then uninitializes MinHook, unmaps the shared memory and clears the driver context.
+4. only then unmaps the shared memory and clears the driver context.
 
-If threads are still in flight after the timeout, these resources are intentionally leaked (the OS
-reclaims them at exit) and a later `Init()` in the same process is refused. The DLL pins itself
-(`GET_MODULE_HANDLE_EX_FLAG_PIN`) so its code is never unmapped while a detour epilogue runs.
+A thread can also be stopped after reading the original function pointer but before it increments
+the counter; no counter can see it. Such a thread only calls the original function, so the
+trampolines (MinHook) and the original pointers are **never released**: once the hooks were
+enabled, MinHook is not uninitialized, and a second `Init()` in the same process is refused. If
+threads are still in flight after the timeout, the shared memory and the driver context are kept
+too (the OS reclaims them at exit). A failed `Init()` that had already enabled some hooks goes
+through the same steps. The DLL pins itself (`GET_MODULE_HANDLE_EX_FLAG_PIN`) **before** any hook
+is enabled, and the hooks are not installed if pinning fails, so the detours' code is never
+unmapped while a thread may run it.
 On Linux the `.so` is linked with `-z nodelete`, which keeps it mapped after `dlclose` for the
 same reason. It also links libstdc++ statically and exports only `HmdDriverFactory`, because
 vrserver runs inside the Steam Linux Runtime, whose C++ runtime can be older than the build host's.
@@ -188,4 +199,5 @@ both sides and the memory name.
 - Auto start with SteamVR uses the official `IVRApplications` API through SteamVR's own
   `openvr_api.dll` (loaded at runtime, not redistributed) and a `.vrmanifest` in the settings folder.
 - Command line switches for the installer: `--minimized`, `--quit` (asks a running instance to exit
-  and waits until it is gone) and `--unregister-startup` (removes both auto start entries).
+  and waits until it is gone) and `--unregister-startup` (removes this copy's SteamVR auto start entry, an orphaned one, and the
+  Windows auto start entry of an older version).

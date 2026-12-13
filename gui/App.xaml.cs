@@ -49,21 +49,56 @@ public partial class App : Application
             // Failures are ignored on purpose: the uninstaller must not stop because SteamVR is missing or the
             // app was never registered. OpenVR is only initialized when something is actually registered, and a
             // broken SteamVR install cannot hang the uninstaller longer than the timeout.
-            if (BelongsToThisCopy(SteamVrStartup.ReadRegisteredExe()))
+            // Only a manifest that names this exe (or an exe that no longer exists) is removed. An unreadable or
+            // unidentifiable manifest is left alone: it may be another copy's. With no manifest file at all, a
+            // registration SteamVR still lists is an orphan and is turned off.
+            var state = SteamVrStartup.ReadRegisteredExe(out string? registeredExe);
+            if (state == SteamVrStartup.ManifestState.Readable && BelongsToThisCopy(registeredExe))
             {
+                bool turnedOff = true;
                 if (SteamVrStartup.IsRegisteredAnywhere())
                 {
                     try
                     {
-                        System.Threading.Tasks.Task.Run(() => SteamVrStartup.TrySetEnabled(false, out _))
-                            .Wait(TimeSpan.FromSeconds(8));
+                        var task = System.Threading.Tasks.Task.Run(() => SteamVrStartup.TrySetEnabled(false, out _));
+                        turnedOff = task.Wait(TimeSpan.FromSeconds(8)) && task.Result;
                     }
                     catch
                     {
+                        turnedOff = false;
                     }
                 }
-                // Also when SteamVR could not be reached: the file is ours (the installer no longer deletes it blindly).
-                SteamVrStartup.DeleteManifestFile();
+                if (turnedOff)
+                {
+                    SteamVrStartup.DeleteManifestFile();
+                }
+                else
+                {
+                    // SteamVR was not reachable in time (or refused): the file stays, so the registration is not left
+                    // pointing at nothing, and a later "--unregister-startup" or the settings app can finish it.
+                    ConfigStorage.Log("Uninstall: SteamVR auto start could not be turned off; the manifest file was kept.");
+                }
+            }
+            else if (state == SteamVrStartup.ManifestState.Missing && SteamVrStartup.IsRegisteredAnywhere())
+            {
+                // The manifest path is shared by every copy, so with no file there is no other copy's file to
+                // protect: SteamVR still lists a registration whose file is gone (for example after the settings
+                // folder was deleted by hand). Turn it off so it is not left behind.
+                try
+                {
+                    var task = System.Threading.Tasks.Task.Run(() => SteamVrStartup.TrySetEnabled(false, out _));
+                    if (!(task.Wait(TimeSpan.FromSeconds(8)) && task.Result))
+                    {
+                        ConfigStorage.Log("Uninstall: an orphaned SteamVR auto start entry could not be turned off.");
+                    }
+                }
+                catch
+                {
+                }
+            }
+            else if (state == SteamVrStartup.ManifestState.Unreadable)
+            {
+                ConfigStorage.Log("Uninstall: the SteamVR manifest file could not be read; it was left alone.");
             }
             // Windows auto start entry left by an older version (1.0.1 or earlier)
             FingerSmootherGui.MainWindow.RemoveLegacyAutoStartIfOwned();
@@ -150,24 +185,32 @@ public partial class App : Application
 
     /// <summary>
     /// True if a registration recorded for <paramref name="registeredExe"/> may be removed by this copy:
-    /// nothing recorded, this exe itself, or an exe that no longer exists (an orphan).
+    /// this exe itself, or an exe that certainly no longer exists (an orphan). Anything that cannot be decided
+    /// (nothing recorded, an invalid path, an exe that cannot be checked) is false: it may be another copy's.
     /// </summary>
     internal static bool BelongsToThisCopy(string? registeredExe)
     {
-        if (string.IsNullOrEmpty(registeredExe)) return true;
+        if (string.IsNullOrWhiteSpace(registeredExe)) return false;
         string? self = Environment.ProcessPath;
         try
         {
-            if (!string.IsNullOrEmpty(self) && string.Equals(
-                    System.IO.Path.GetFullPath(registeredExe), System.IO.Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase))
+            string registeredFull = System.IO.Path.GetFullPath(registeredExe);
+            if (!string.IsNullOrEmpty(self) &&
+                string.Equals(registeredFull, System.IO.Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
-            return !System.IO.File.Exists(registeredExe);
+            // File.Exists is also false when the file cannot be accessed; only "not found" counts as an orphan
+            System.IO.File.GetAttributes(registeredFull);
+            return false;  // another copy that exists
+        }
+        catch (Exception ex) when (ex is System.IO.FileNotFoundException or System.IO.DirectoryNotFoundException)
+        {
+            return true;
         }
         catch
         {
-            return true;  // an unreadable path cannot belong to another working copy
+            return false;
         }
     }
 

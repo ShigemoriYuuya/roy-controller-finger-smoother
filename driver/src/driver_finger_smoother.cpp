@@ -7,6 +7,7 @@
 #include <MinHook.h>
 #define ROY_EXPORT extern "C" __declspec(dllexport)
 #else
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -92,7 +93,7 @@ SharedConfigPayload MakeDefaultPayload() {
     return cfg;
 }
 
-std::filesystem::path GetConfigJsonPath() {
+std::filesystem::path GetConfigJsonPathUnchecked() {
 #ifdef _WIN32
     PWSTR appDataPath = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appDataPath))) {
@@ -111,22 +112,38 @@ std::filesystem::path GetConfigJsonPath() {
     return {};
 }
 
+// Never throws (path construction can throw std::bad_alloc or filesystem_error); empty on failure
+std::filesystem::path GetConfigJsonPath() {
+    try {
+        return GetConfigJsonPathUnchecked();
+    } catch (...) {
+        return {};
+    }
+}
+
+// config.json is a few KB; anything far larger is not ours and is not parsed
+constexpr std::uintmax_t kMaxConfigFileBytes = 1024 * 1024;
+
+float ClampFinite(float v, float lo, float hi, float fallback) {
+    return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
+}
+
 void ParseFingerJson(const nlohmann::json& j, FingerParamBlock& out) {
     if (!j.is_object()) return;
     if (j.contains("enabled") && j["enabled"].is_boolean()) {
         out.enabled = j["enabled"].get<bool>() ? 1u : 0u;
     }
     if (j.contains("minCutoff") && j["minCutoff"].is_number()) {
-        out.minCutoff = std::clamp(j["minCutoff"].get<float>(), 0.1f, 30.0f);
+        out.minCutoff = ClampFinite(j["minCutoff"].get<float>(), 0.1f, 30.0f, out.minCutoff);
     }
     if (j.contains("beta") && j["beta"].is_number()) {
-        out.beta = std::clamp(j["beta"].get<float>(), 0.0f, 20.0f);
+        out.beta = ClampFinite(j["beta"].get<float>(), 0.0f, 20.0f, out.beta);
     }
     if (j.contains("dCutoff") && j["dCutoff"].is_number()) {
-        out.dCutoff = std::clamp(j["dCutoff"].get<float>(), 0.1f, 20.0f);
+        out.dCutoff = ClampFinite(j["dCutoff"].get<float>(), 0.1f, 20.0f, out.dCutoff);
     }
     if (j.contains("deadzoneDeg") && j["deadzoneDeg"].is_number()) {
-        out.deadzoneDeg = std::clamp(j["deadzoneDeg"].get<float>(), 0.0f, 15.0f);
+        out.deadzoneDeg = ClampFinite(j["deadzoneDeg"].get<float>(), 0.0f, 15.0f, out.deadzoneDeg);
     }
 }
 
@@ -140,31 +157,48 @@ void ParseHandJson(const nlohmann::json& j, HandConfigBlock& out) {
     }
 }
 
-bool LoadPayloadFromJson(SharedConfigPayload& payload) {
-    auto path = GetConfigJsonPath();
-    if (path.empty() || !std::filesystem::exists(path)) {
-        return false;
-    }
+enum class JsonLoadResult {
+    Loaded,
+    Missing,  // the file does not exist
+    Failed    // exists (or could not be checked) but could not be read or parsed
+};
+
+// Reads config.json into payload. payload is changed only when the result is Loaded.
+// Never throws: every filesystem call uses the error_code overloads and parsing is inside try.
+JsonLoadResult LoadPayloadFromJson(SharedConfigPayload& payload) {
     try {
-        std::ifstream ifs(path);
-        if (!ifs.is_open()) return false;
+        const auto path = GetConfigJsonPath();
+        if (path.empty()) return JsonLoadResult::Failed;
+        std::error_code ec;
+        const auto status = std::filesystem::status(path, ec);
+        if (status.type() == std::filesystem::file_type::not_found) return JsonLoadResult::Missing;
+        if (ec || status.type() != std::filesystem::file_type::regular) return JsonLoadResult::Failed;
+        const auto size = std::filesystem::file_size(path, ec);
+        if (ec || size > kMaxConfigFileBytes) return JsonLoadResult::Failed;
+
+        std::ifstream ifs(path, std::ios::binary);
+        if (!ifs.is_open()) return JsonLoadResult::Failed;
         nlohmann::json j;
         ifs >> j;
+        if (!j.is_object()) return JsonLoadResult::Failed;  // null, [] or a number is not a config file
+
+        SharedConfigPayload loaded = payload;  // adopted only after everything parsed
         if (j.contains("masterEnabled") && j["masterEnabled"].is_boolean()) {
-            payload.masterEnabled = j["masterEnabled"].get<bool>() ? 1u : 0u;
+            loaded.masterEnabled = j["masterEnabled"].get<bool>() ? 1u : 0u;
         }
         if (j.contains("linkLeftRight") && j["linkLeftRight"].is_boolean()) {
-            payload.linkLeftRight = j["linkLeftRight"].get<bool>() ? 1u : 0u;
+            loaded.linkLeftRight = j["linkLeftRight"].get<bool>() ? 1u : 0u;
         }
         if (j.contains("left")) {
-            ParseHandJson(j["left"], payload.left);
+            ParseHandJson(j["left"], loaded.left);
         }
         if (j.contains("right")) {
-            ParseHandJson(j["right"], payload.right);
+            ParseHandJson(j["right"], loaded.right);
         }
-        return true;
+        payload = loaded;
+        return JsonLoadResult::Loaded;
     } catch (...) {
-        return false;
+        return JsonLoadResult::Failed;
     }
 }
 
@@ -188,13 +222,26 @@ int GetFingerGroupForBone(uint32_t boneIndex) {
 // -----------------------------------------------------------------------------
 // Quaternion math & 1-Euro filter + deadzone
 // -----------------------------------------------------------------------------
-vr::HmdQuaternionf_t NormalizeQuat(const vr::HmdQuaternionf_t& q) {
-    float norm = std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
-    if (norm < 1e-6f) {
-        return {1.0f, 0.0f, 0.0f, 0.0f};
+// Normalizes in double, so components up to FLT_MAX do not overflow when squared (in float,
+// q = (1e30, 0, 0, 0) gave an infinite norm and a zero quaternion). Returns false (and identity) if q has
+// no usable direction: a zero or non-finite norm.
+bool TryNormalizeQuat(const vr::HmdQuaternionf_t& q, vr::HmdQuaternionf_t& out) {
+    const double w = q.w, x = q.x, y = q.y, z = q.z;
+    const double norm = std::sqrt(w * w + x * x + y * y + z * z);
+    if (!std::isfinite(norm) || norm < 1e-6) {
+        out = {1.0f, 0.0f, 0.0f, 0.0f};
+        return false;
     }
-    float inv = 1.0f / norm;
-    return {q.w * inv, q.x * inv, q.y * inv, q.z * inv};
+    const double inv = 1.0 / norm;
+    out = {static_cast<float>(w * inv), static_cast<float>(x * inv),
+           static_cast<float>(y * inv), static_cast<float>(z * inv)};
+    return true;
+}
+
+vr::HmdQuaternionf_t NormalizeQuat(const vr::HmdQuaternionf_t& q) {
+    vr::HmdQuaternionf_t out;
+    TryNormalizeQuat(q, out);
+    return out;
 }
 
 vr::HmdQuaternionf_t SlerpQuat(
@@ -269,7 +316,7 @@ bool IsFiniteTransform(const vr::VRBoneTransform_t& t) {
     return std::isfinite(t.orientation.w) && std::isfinite(t.orientation.x) &&
            std::isfinite(t.orientation.y) && std::isfinite(t.orientation.z) &&
            std::isfinite(t.position.v[0]) && std::isfinite(t.position.v[1]) &&
-           std::isfinite(t.position.v[2]);
+           std::isfinite(t.position.v[2]) && std::isfinite(t.position.v[3]);
 }
 
 struct BoneFilterState {
@@ -286,8 +333,14 @@ struct BoneFilterState {
             initialized = false;
             return target;
         }
-
-        const vr::HmdQuaternionf_t rawQ = NormalizeQuat(target.orientation);
+        // A non-finite input frame, or a rotation with no usable direction (zero, or so large that it
+        // cannot be normalized): pass it through and start over from the next valid one, so the filter is
+        // never initialized from it (the check at the end covers overflow inside the filter)
+        vr::HmdQuaternionf_t rawQ;
+        if (!IsFiniteTransform(target) || !TryNormalizeQuat(target.orientation, rawQ)) {
+            initialized = false;
+            return target;
+        }
 
         if (!initialized) {
             initialized = true;
@@ -365,9 +418,9 @@ using StreamKey = std::pair<vr::VRInputComponentHandle_t, vr::EVRSkeletalMotionR
 // -----------------------------------------------------------------------------
 std::mutex g_ConfigMutex;
 SharedConfigPayload g_ActiveConfig = MakeDefaultPayload();
-uint32_t g_LastAppliedRevision = 0;
 
 #ifdef _WIN32
+uint32_t g_LastAppliedRevision = 0;
 HANDLE g_SharedMapHandle = nullptr;
 SharedMemoryBlock* g_SharedMem = nullptr;
 #endif
@@ -388,15 +441,22 @@ std::mutex g_StateMutex;
 std::map<vr::VRInputComponentHandle_t, HandleInfo> g_HandleInfo;
 std::map<StreamKey, SkeletonStreamState> g_StreamStates;
 bool g_LoggedFirstHit = false;
+// Set while the master switch is off. The next filtered call drops every stream's history, so turning the
+// correction back on does not resume from the pose the hand had when it was turned off.
+std::atomic<bool> g_StreamsStale{false};
 
 // -----------------------------------------------------------------------------
 // Safe unhooking at shutdown
-// Disabling the hooks does not wait for threads already running a detour, so the trampolines and the
-// shared memory are released only after an in-flight counter shows that every thread has left.
+// Disabling the hooks does not wait for threads already running a detour, so the shared memory and the
+// driver context are released only after an in-flight counter shows that every counted thread has left.
+// A thread can also be between reading g_Orig*[Slot] and entering ScopedHookGuard, where no counter can
+// see it. That thread only calls the original function (the guard puts it in pass-through), so the
+// trampolines (MinHook) and the original pointers are never released: once the hooks were enabled they
+// stay valid until the process exits, and a second Init() in the same process is refused.
 // -----------------------------------------------------------------------------
 std::atomic<bool> g_ShuttingDown{false};
+std::atomic<bool> g_HooksEverEnabled{false};  // the hooks were (possibly partly) enabled in this process
 constexpr auto kCleanupMinGrace = std::chrono::milliseconds(5);
-std::atomic<bool> g_CleanupIncomplete{false};  // whether the previous Cleanup() timed out
 std::atomic<int32_t> g_ActiveHookCalls{0};
 
 struct ScopedHookGuard {
@@ -579,6 +639,7 @@ vr::EVRInputError HandleUpdateSkeleton(
     }
 
     if (cfg.masterEnabled == 0) {
+        g_StreamsStale.store(true, std::memory_order_relaxed);
         return origFn(thisPtr, ulComponent, eMotionRange, pTransforms, unTransformCount);
     }
 
@@ -587,6 +648,9 @@ vr::EVRInputError HandleUpdateSkeleton(
 
     {
         std::lock_guard<std::mutex> lock(g_StateMutex);
+        if (g_StreamsStale.exchange(false, std::memory_order_relaxed)) {
+            g_StreamStates.clear();  // the correction was off: start every stream from its current pose
+        }
         if (!g_LoggedFirstHit) {
             LogMsg("[RoyFingerSmoother] UpdateSkeletonComponent intercepted successfully.\n");
             g_LoggedFirstHit = true;
@@ -719,6 +783,27 @@ vr::EVRInputError HookedCreateScalarComponent(
 // -----------------------------------------------------------------------------
 // Shared memory (non-blocking, tear-free reads with a seqlock)
 // -----------------------------------------------------------------------------
+// Values that came through shared memory are clamped like the JSON values, so a damaged or foreign
+// writer can never feed NaN, infinity or out-of-range numbers into the filter
+void SanitizePayload(SharedConfigPayload& p) {
+    const SharedConfigPayload d = MakeDefaultPayload();
+    p.masterEnabled = p.masterEnabled != 0 ? 1u : 0u;
+    p.linkLeftRight = p.linkLeftRight != 0 ? 1u : 0u;
+    for (int h = 0; h < 2; ++h) {
+        HandConfigBlock& hand = (h == 0) ? p.left : p.right;
+        const HandConfigBlock& def = (h == 0) ? d.left : d.right;
+        for (int i = 0; i < 6; ++i) {
+            FingerParamBlock& f = hand.fingers[i];
+            const FingerParamBlock& fd = def.fingers[i];
+            f.enabled = f.enabled != 0 ? 1u : 0u;
+            f.minCutoff = ClampFinite(f.minCutoff, 0.1f, 30.0f, fd.minCutoff);
+            f.beta = ClampFinite(f.beta, 0.0f, 20.0f, fd.beta);
+            f.dCutoff = ClampFinite(f.dCutoff, 0.1f, 20.0f, fd.dCutoff);
+            f.deadzoneDeg = ClampFinite(f.deadzoneDeg, 0.0f, 15.0f, fd.deadzoneDeg);
+        }
+    }
+}
+
 bool TryReadPayloadSeqlock(SharedConfigPayload& outPayload, uint32_t& outRev) {
     if (!g_SharedMem) return false;
 
@@ -740,6 +825,7 @@ bool TryReadPayloadSeqlock(SharedConfigPayload& outPayload, uint32_t& outRev) {
         return false;
     }
 
+    SanitizePayload(snapshot);
     outPayload = snapshot;
     outRev = seq1;
     return true;
@@ -751,6 +837,16 @@ void InitSharedMemory() {
     // Do not carry state over if Cleanup() -> Init() runs again in the same process
     CleanupSharedMemory();
     g_LastAppliedRevision = 0;
+
+    // config.json first, so its values apply even if the shared memory cannot be created
+    SharedConfigPayload initial = MakeDefaultPayload();
+    if (LoadPayloadFromJson(initial) == JsonLoadResult::Failed) {
+        LogMsg("[RoyFingerSmoother] config.json could not be read; using built-in defaults until the app sends settings.\n");
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_ConfigMutex);
+        g_ActiveConfig = initial;
+    }
 
     g_SharedMapHandle = CreateFileMappingW(
         INVALID_HANDLE_VALUE,
@@ -765,7 +861,6 @@ void InitSharedMemory() {
         return;
     }
 
-    bool alreadyExists = (GetLastError() == ERROR_ALREADY_EXISTS);
     g_SharedMem = static_cast<SharedMemoryBlock*>(
         MapViewOfFile(g_SharedMapHandle, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(SharedMemoryBlock)));
 
@@ -775,40 +870,16 @@ void InitSharedMemory() {
         return;
     }
 
-    SharedConfigPayload initial = MakeDefaultPayload();
-    LoadPayloadFromJson(initial);
-
-    (void)alreadyExists;  // decided by the revision value (the GUI may write right after creation)
-
+    // The settings part (bytes 0..255) has exactly one writer, the GUI. The driver keeps the config.json
+    // values in process memory and switches to the GUI's values once a stable revision is there
+    // (now or in a later RunFrame). Earlier versions also published the JSON values here at startup; with
+    // two writers, a GUI write could be overwritten and its revision rolled back.
     SharedConfigPayload fromGui{};
     uint32_t guiRev = 0;
     if (TryReadPayloadSeqlock(fromGui, guiRev)) {
-        // The GUI has already written settings -> the GUI wins
         std::lock_guard<std::mutex> lock(g_ConfigMutex);
         g_ActiveConfig = fromGui;
         g_LastAppliedRevision = guiRev;
-    } else {
-        std::lock_guard<std::mutex> lock(g_ConfigMutex);
-        g_ActiveConfig = initial;
-
-        // Only when uninitialized (revision 0): claim 0 -> odd with CAS, then write the JSON settings.
-        // CAS failed = the GUI is writing / has written; do not overwrite, PollSharedMemory picks it up.
-        volatile LONG* revPtr =
-            reinterpret_cast<volatile LONG*>(&g_SharedMem->payload.configRevision);
-        const uint32_t stableRev = initial.configRevision;  // even
-        if (InterlockedCompareExchange(revPtr, static_cast<LONG>(stableRev - 1u), 0) == 0) {
-            SharedConfigPayload writing = initial;
-            writing.configRevision = stableRev - 1u;
-            std::memcpy(&g_SharedMem->payload, &writing, sizeof(SharedConfigPayload));
-            std::atomic_thread_fence(std::memory_order_release);
-            // Publish with CAS as well, so the revision is never rolled back if the GUI completed an
-            // odd -> even write during memcpy (the next RunFrame then picks up the GUI's values)
-            const LONG prev = InterlockedCompareExchange(
-                revPtr, static_cast<LONG>(stableRev), static_cast<LONG>(stableRev - 1u));
-            g_LastAppliedRevision = (prev == static_cast<LONG>(stableRev - 1u)) ? stableRev : 0u;
-        } else {
-            g_LastAppliedRevision = 0;  // make the next RunFrame pick up the GUI's stable values
-        }
     }
 
     InterlockedExchange(reinterpret_cast<volatile LONG*>(&g_SharedMem->status.driverHeartbeat), 0);
@@ -824,6 +895,8 @@ void PollSharedMemory() {
     SharedConfigPayload updated{};
     uint32_t rev = 0;
     if (TryReadPayloadSeqlock(updated, rev)) {
+        // Also while no skeleton update arrives (e.g. controllers idle): OFF -> ON must still drop the history
+        if (updated.masterEnabled == 0) g_StreamsStale.store(true, std::memory_order_relaxed);
         std::lock_guard<std::mutex> lock(g_ConfigMutex);
         g_ActiveConfig = updated;
         g_LastAppliedRevision = rev;
@@ -855,7 +928,7 @@ bool HookCreate(void** slot, void* detour, void** original) {
     return MH_CreateHook(*slot, detour, original) == MH_OK;
 }
 bool HookEnableAll() { return MH_EnableHook(MH_ALL_HOOKS) == MH_OK; }
-void HookDisableAll() { MH_DisableHook(MH_ALL_HOOKS); }
+bool HookDisableAll() { return MH_DisableHook(MH_ALL_HOOKS) == MH_OK; }
 void HookBackendUninit() { MH_Uninitialize(); }
 
 #else  // !_WIN32
@@ -891,6 +964,9 @@ ConfigFileStamp StatConfigFile(const std::filesystem::path& path) {
     return stamp;
 }
 
+ConfigFileStamp g_LastFailedStamp{};
+bool g_HasFailedStamp = false;
+
 void PollSettings() {
     const auto now = std::chrono::steady_clock::now();
     if (g_ConfigStampValid && now < g_NextConfigPoll) return;
@@ -899,25 +975,36 @@ void PollSettings() {
     const auto path = GetConfigJsonPath();
     const ConfigFileStamp stamp = StatConfigFile(path);
     if (g_ConfigStampValid && stamp == g_ConfigStamp) return;
-    g_ConfigStamp = stamp;
-    g_ConfigStampValid = true;
 
     // Keys missing from the file fall back to the built-in defaults, as at startup
     SharedConfigPayload cfg = MakeDefaultPayload();
     char logBuf[512];
-    if (!stamp.exists) {
+    const JsonLoadResult result = LoadPayloadFromJson(cfg);
+    if (result == JsonLoadResult::Failed) {
+        // Keep the current settings and try again next second (the stamp is not recorded, so a file that
+        // could not be opened is retried even if its time and size stay the same). Log once per stamp.
+        if (!g_HasFailedStamp || !(stamp == g_LastFailedStamp)) {
+            g_LastFailedStamp = stamp;
+            g_HasFailedStamp = true;
+            std::snprintf(logBuf, sizeof(logBuf),
+                "[RoyFingerSmoother] %s could not be read or parsed; keeping the current settings.\n", path.c_str());
+            LogMsg(logBuf);
+        }
+        g_ConfigStampValid = true;  // still wait for the next poll interval
+        return;
+    }
+    g_HasFailedStamp = false;
+    g_ConfigStamp = stamp;
+    g_ConfigStampValid = true;
+    if (result == JsonLoadResult::Missing) {
         std::snprintf(logBuf, sizeof(logBuf),
             "[RoyFingerSmoother] %s not found; using built-in defaults.\n", path.c_str());
-    } else if (!LoadPayloadFromJson(cfg)) {
-        std::snprintf(logBuf, sizeof(logBuf),
-            "[RoyFingerSmoother] %s could not be parsed; keeping the current settings.\n", path.c_str());
-        LogMsg(logBuf);
-        return;
     } else {
         std::snprintf(logBuf, sizeof(logBuf),
             "[RoyFingerSmoother] Settings loaded from %s (masterEnabled=%u linkLeftRight=%u).\n",
             path.c_str(), cfg.masterEnabled, cfg.linkLeftRight);
     }
+    if (cfg.masterEnabled == 0) g_StreamsStale.store(true, std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> lock(g_ConfigMutex);
         g_ActiveConfig = cfg;
@@ -952,14 +1039,20 @@ void WriteDefaultConfigIfMissing(const std::filesystem::path& path) {
 
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
-    const auto tmp = path.parent_path() / ("config.json.tmp-" + std::to_string(::getpid()));
-    std::ofstream ofs(tmp, std::ios::trunc);
-    ofs << j.dump(2) << '\n';
-    ofs.close();
-    bool ok = !ofs.fail();
+    // A new, unique temporary file (O_EXCL): an existing file or link of that name is never opened
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto tmp = path.parent_path() /
+        ("config.json.tmp-" + std::to_string(::getpid()) + "-" + std::to_string(stamp));
+    const std::string text = j.dump(2) + "\n";
+    bool ok = false;
+    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (fd >= 0) {
+        ok = ::write(fd, text.data(), text.size()) == static_cast<ssize_t>(text.size());
+        ok = (::close(fd) == 0) && ok;
+    }
     const bool lost = ok && ::link(tmp.c_str(), path.c_str()) != 0;
     const int linkErr = errno;
-    ::unlink(tmp.c_str());
+    if (fd >= 0) ::unlink(tmp.c_str());
     if (lost && linkErr == EEXIST) return;  // created by someone else meanwhile: keep theirs
     ok = ok && !lost;
 
@@ -988,6 +1081,7 @@ struct VtableHook {
     void** slot;
     void* original;
     void* detour;
+    bool patched;  // the slot currently holds our detour (as far as we know)
 };
 constexpr int kMaxVtableHooks = 3 * kMaxHookSlots;  // CreateScalar, CreateSkeleton, UpdateSkeleton
 VtableHook g_VtableHooks[kMaxVtableHooks] = {};
@@ -1014,16 +1108,22 @@ int MappingProtection(const void* addr) {
     return prot;
 }
 
-bool WriteVtableSlot(void** slot, void* value) {
+// Replaces *slot with desired only if it still holds expected, so a pointer another component stored
+// in the meantime is never overwritten. A slot is 8-byte aligned and never crosses a page.
+bool WriteVtableSlot(void** slot, void* expected, void* desired) {
     const int prot = MappingProtection(slot);
     if (prot < 0) return false;
     const auto pageSize = static_cast<uintptr_t>(sysconf(_SC_PAGESIZE));
     void* page = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(slot) & ~(pageSize - 1));
     const bool makeWritable = (prot & PROT_WRITE) == 0;
     if (makeWritable && mprotect(page, pageSize, prot | PROT_WRITE) != 0) return false;
-    __atomic_store_n(slot, value, __ATOMIC_SEQ_CST);
-    if (makeWritable) mprotect(page, pageSize, prot);
-    return true;
+    void* current = expected;
+    const bool stored = __atomic_compare_exchange_n(
+        slot, &current, desired, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    if (makeWritable && mprotect(page, pageSize, prot) != 0) {
+        LogMsg("[RoyFingerSmoother] WARNING: could not restore the protection of a vtable page.\n");
+    }
+    return stored;
 }
 
 void* HookKey(void** slot) { return slot; }
@@ -1033,30 +1133,80 @@ bool HookBackendInit() {
 }
 bool HookCreate(void** slot, void* detour, void** original) {
     if (g_VtableHookCount >= kMaxVtableHooks) return false;
-    *original = *slot;
-    g_VtableHooks[g_VtableHookCount++] = {slot, *original, detour};
+    void* current = __atomic_load_n(slot, __ATOMIC_SEQ_CST);
+    if (current == detour) return false;  // already ours: recording it as the original would recurse
+    *original = current;
+    g_VtableHooks[g_VtableHookCount++] = {slot, current, detour, false};
     return true;
 }
+// Stops at the first slot that cannot be patched; the caller then runs HookDisableAll for the patched ones
 bool HookEnableAll() {
     for (int i = 0; i < g_VtableHookCount; ++i) {
-        if (!WriteVtableSlot(g_VtableHooks[i].slot, g_VtableHooks[i].detour)) {
-            while (i-- > 0) WriteVtableSlot(g_VtableHooks[i].slot, g_VtableHooks[i].original);
-            return false;
-        }
+        VtableHook& hook = g_VtableHooks[i];
+        if (!WriteVtableSlot(hook.slot, hook.original, hook.detour)) return false;
+        hook.patched = true;
     }
     return true;
 }
-void HookDisableAll() {
+// Puts back the original pointer of every patched slot that still holds our detour. Returns false if a
+// slot could not be restored; its record is kept (the detour stays in pass-through for the process lifetime).
+bool HookDisableAll() {
+    bool allRestored = true;
     for (int i = 0; i < g_VtableHookCount; ++i) {
-        const VtableHook& hook = g_VtableHooks[i];
-        if (__atomic_load_n(hook.slot, __ATOMIC_SEQ_CST) == hook.detour) {
-            WriteVtableSlot(hook.slot, hook.original);
+        VtableHook& hook = g_VtableHooks[i];
+        if (!hook.patched) continue;
+        if (WriteVtableSlot(hook.slot, hook.detour, hook.original)) {
+            hook.patched = false;
+        } else if (__atomic_load_n(hook.slot, __ATOMIC_SEQ_CST) != hook.detour) {
+            // Someone else replaced the slot after us (they may call our detour as their original):
+            // leave their pointer alone; our detour keeps passing through
+            allRestored = false;
+        } else {
+            allRestored = false;  // could not make the page writable
         }
     }
+    return allRestored;
 }
+// Only used before any slot was patched
 void HookBackendUninit() { g_VtableHookCount = 0; }
 
 #endif  // _WIN32
+
+// -----------------------------------------------------------------------------
+// Stopping the hooks (shared by Cleanup() and a failed Init())
+// Switches new calls to pass-through, disables the hooks and waits for counted calls to leave.
+// Returns true if no counted call is still running. The trampolines are never released (see above).
+// -----------------------------------------------------------------------------
+bool StopHooksAndDrain() {
+    g_ShuttingDown.store(true, std::memory_order_seq_cst);
+    if (!HookDisableAll()) {
+        LogMsg("[RoyFingerSmoother] WARNING: not every hook could be disabled; they stay in pass-through.\n");
+    }
+
+    // Always wait a minimum grace period, even if the counter is 0, so threads preempted between the
+    // detour entry and fetch_add(1) can move on (MinHook does not rewind RIP in that window)
+    std::this_thread::sleep_for(kCleanupMinGrace);
+
+    // Wait up to 500 ms for threads running a detour to leave
+    for (int i = 0; i < 500 && g_ActiveHookCalls.load(std::memory_order_seq_cst) > 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return g_ActiveHookCalls.load(std::memory_order_seq_cst) == 0;
+}
+
+#ifdef _WIN32
+// Pins the DLL until process exit, so the detours' code stays mapped even if vrserver.exe calls
+// FreeLibrary after Cleanup() or after a failed Init(). Done before any hook is enabled.
+bool PinSelfModule() {
+    HMODULE selfModule = nullptr;
+    return GetModuleHandleExW(
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+        reinterpret_cast<LPCWSTR>(&LogMsg),
+        &selfModule) != 0;
+}
+#else
+bool PinSelfModule() { return true; }  // the .so is linked with -z nodelete (stays mapped after dlclose)
+#endif
 
 // -----------------------------------------------------------------------------
 // SteamVR driver provider
@@ -1064,14 +1214,17 @@ void HookBackendUninit() { g_VtableHookCount = 0; }
 class FingerSmootherProvider : public vr::IServerTrackedDeviceProvider {
 public:
     vr::EVRInitError Init(vr::IVRDriverContext* pDriverContext) override {
-        // If the previous Cleanup() timed out (hook calls still in flight), touching the shared memory,
-        // the hook state or the driver context could break those threads, so re-initialization is refused.
-        // This is checked before VR_INIT_SERVER_DRIVER_CONTEXT so the previous context pointer is kept.
-        // The previous context object may already be destroyed by vrserver, so log through a logger
-        // obtained directly from the new pDriverContext instead of LogMsg (previous context).
-        if (g_CleanupIncomplete.load(std::memory_order_seq_cst)) {
+        // Once the hooks were enabled in this process, a second Init() is refused: the trampolines and the
+        // original pointers of the first one are kept for the process lifetime (a thread may still be
+        // about to call them), a slot may not have been restorable, and hooking it again would record our
+        // own detour as the original. SteamVR normally loads a driver once per vrserver.exe process.
+        // This is checked before VR_INIT_SERVER_DRIVER_CONTEXT so the previous context pointer is kept
+        // (threads still in flight after a timed-out Cleanup() may use it). The previous context object
+        // may already be destroyed by vrserver, so log through a logger obtained directly from the new
+        // pDriverContext instead of LogMsg (previous context).
+        if (g_HooksEverEnabled.load(std::memory_order_seq_cst)) {
             constexpr const char* kRefusedMsg =
-                "[RoyFingerSmoother] Init refused: previous Cleanup() did not drain in-flight hook calls.\n";
+                "[RoyFingerSmoother] Init refused: the hooks were already installed once in this process.\n";
 #ifdef _WIN32
             OutputDebugStringA(kRefusedMsg);
 #endif
@@ -1194,10 +1347,23 @@ public:
             return vr::VRInitError_Driver_Failed;
         }
 
-        if (!HookEnableAll()) {
-            LogMsg("[RoyFingerSmoother] Enabling the hooks failed.\n");
-            HookBackendUninit();
+        if (!PinSelfModule()) {
+            // Without the pin, an unload could unmap the detours while a thread is still in one
+            LogMsg("[RoyFingerSmoother] Failed to pin the driver module; the hooks are not installed.\n");
+            HookBackendUninit();  // nothing is enabled yet, so releasing is safe
             CleanupSettings();
+            return vr::VRInitError_Driver_Failed;
+        }
+
+        // From here on the hooks may be live (MinHook and the vtable writes enable them one by one)
+        g_HooksEverEnabled.store(true, std::memory_order_seq_cst);
+        if (!HookEnableAll()) {
+            LogMsg("[RoyFingerSmoother] Enabling the hooks failed; undoing the ones already enabled.\n");
+            if (StopHooksAndDrain()) {
+                CleanupSettings();
+            }
+            // The driver context is kept: vrserver unloads the driver after a failed Init() anyway, and
+            // the module is pinned, so threads still in a detour find valid pointers
             return vr::VRInitError_Driver_Failed;
         }
 
@@ -1216,41 +1382,17 @@ public:
             g_HookedInterfaceMask, updateSlot);
         LogMsg(logBuf);
 
-        // Pin the DLL until process exit so that .text is not unmapped while a detour epilogue
-        // (the ret after fetch_sub) is still running, even if vrserver.exe calls FreeLibrary right after Cleanup()
-#ifdef _WIN32
-        HMODULE selfModule = nullptr;
-        if (!GetModuleHandleExW(
-                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-                reinterpret_cast<LPCWSTR>(&LogMsg),
-                &selfModule)) {
-            LogMsg("[RoyFingerSmoother] WARNING: failed to pin driver module.\n");
-        }
-#endif
-        // (Linux: the .so is linked with -z nodelete, which keeps it mapped after dlclose)
-
         return vr::VRInitError_None;
     }
 
     void Cleanup() override {
-        // 1. Switch new calls to pass-through, then disable the hooks
-        g_ShuttingDown.store(true, std::memory_order_seq_cst);
-        HookDisableAll();
+        // 1. Pass-through for new calls, disable the hooks, wait for counted calls to leave
+        const bool drained = StopHooksAndDrain();
 
-        // 2. Always wait a minimum grace period, even if the counter is 0, so threads preempted between the
-        //    detour entry and fetch_add(1) can move on (MinHook does not rewind RIP in that window)
-        std::this_thread::sleep_for(kCleanupMinGrace);
-
-        // 3. Wait up to 500 ms for threads running a detour to leave
-        for (int i = 0; i < 500 && g_ActiveHookCalls.load(std::memory_order_seq_cst) > 0; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        const bool drained = (g_ActiveHookCalls.load(std::memory_order_seq_cst) == 0);
-        g_CleanupIncomplete.store(!drained, std::memory_order_seq_cst);
-
+        // 2. The trampolines are never released (HookBackendUninit is not called once the hooks were
+        //    enabled): a thread that read one before the hooks were disabled may still call it.
         if (drained) {
-            // 4. Release only once nobody can reference the trampolines / shared memory / driver context
-            HookBackendUninit();
+            // 3. Release only once no counted thread can reference the shared memory / driver context
             {
                 std::lock_guard<std::mutex> lock(g_StateMutex);
                 g_HandleInfo.clear();
@@ -1260,10 +1402,10 @@ public:
             CleanupSettings();
             VR_CLEANUP_SERVER_DRIVER_CONTEXT();
         } else {
-            // On timeout, intentionally keep the trampolines (a few KB), the shared memory view and the driver
-            // context to avoid vrserver.exe crashes from jumps into freed memory or null VRDriverLog()/
-            // VRProperties() in running threads (the OS reclaims them at process exit)
-            LogMsg("[RoyFingerSmoother] Cleanup: hook calls still in flight; skipping uninit/unmap/context clear.\n");
+            // On timeout, intentionally keep the shared memory view and the driver context to avoid
+            // vrserver.exe crashes from null VRDriverLog()/VRProperties() in running threads (the OS
+            // reclaims them at process exit)
+            LogMsg("[RoyFingerSmoother] Cleanup: hook calls still in flight; keeping the shared memory and the driver context.\n");
         }
     }
 

@@ -1,5 +1,7 @@
 # Roy Controller Finger Smoother
 
+[日本語版 README はこちら](README.ja.md)
+
 > [!WARNING]
 > **Please read this first.**
 >
@@ -10,14 +12,19 @@
 >   [building it yourself](#building-from-source).
 > - I do not plan regular updates, but I use this tool every day myself, so I will update it when needed.
 
-[日本語版 README はこちら](README.ja.md)
+## Overview
 
-An unofficial community tool for **Steam Frame controllers** (codenamed "Roy") on SteamVR.
-It smooths the finger tracking (skeletal input) of the controllers, so that fingers no longer
-jump, jitter or snap at the capacitive sensor boundaries (for example around the trigger and
-bumper), while still following fast, deliberate movements.
+An unofficial community tool for **Steam Frame controllers** (codenamed "Roy") on SteamVR, made to fix choppy index- and middle-finger tracking.
 
-**Comparison video (smoothing off / on):** [watch on X](https://x.com/Shigeta_morio/status/2130337025861767654)
+It filters the controller's finger tracking (skeletal input) so that fingers no longer jump, jitter or snap at the capacitive sensor boundaries (for example between the trigger and the bumper), while still following fast, deliberate movements.
+
+> **What this tool does — and what it cannot do**
+> - **It does not add new tracking range.** Instead, it smoothly interpolates across the sudden jumps at sensor boundaries so finger movement looks natural.
+> - **It cannot recover fine finger positions on the trigger or grip.** Due to how SteamVR currently computes hand poses, fine intermediate inputs on the trigger and grip are not reflected in the finger skeleton and switch in coarse steps—almost like 0 or 100. This tool can soften those transitions, but recovering the skipped positions would require patching SteamVR's internal binaries, which this project will not do (see [issue #3](https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/issues/3) for details).
+
+### Comparison videos
+- **Video 1 (smoothing off / on comparison):** [watch on X](https://x.com/Shigeta_morio/status/2130337025861767654)
+- **Video 2 (actual usage in VRChat):** [watch on X](https://x.com/Shigeta_morio/status/2131395486850629687)
 
 It consists of two parts:
 
@@ -70,7 +77,7 @@ Click **More info** → **Run anyway**. You can check that the file is the one p
 comparing its hash with `SHA256SUMS.txt` from the same release:
 
 ```powershell
-Get-FileHash .\RoyFingerSmoother-Setup-v1.0.2-win-x64.exe -Algorithm SHA256
+Get-FileHash .\RoyFingerSmoother-Setup-v1.0.3-win-x64.exe -Algorithm SHA256
 ```
 
 Updating: just run a newer installer (close SteamVR first). Your settings and presets are kept.
@@ -137,6 +144,15 @@ roy_finger_smoother: [RoyFingerSmoother] CreateSkeletonComponent: ... side=Left 
 | Fingers still twitch at rest | Use **[Built-in] Strong**, or raise `deadzoneDeg`. |
 | A yellow bar says the settings file cannot be read (protected mode) | Another program (for example antivirus software) is holding `config.json`. The app does not save anything, so your presets are safe. Press **Reload settings file**, or just wait: when started minimized, it recovers on its own. Details are in `gui.log` in the settings folder. |
 
+**Known limitation (index finger jumps at the trigger):** the index finger still jumps at two moments,
+when it touches the trigger and when the trigger is pulled past about 25%. These jumps come from
+SteamVR's own hand-pose logic (`driver_vrlink`), not from sensor noise, so they reach this driver as
+fast, deliberate movement. Stronger smoothing for the index finger (lower `minCutoff` / `beta`, for
+example [examples/ultra_smooth_preset.json](examples/ultra_smooth_preset.json)) turns them into a
+smoother glide, but cannot recover the finger positions SteamVR skips. A real fix has to come from
+SteamVR. See [issue #3](https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/issues/3)
+for the analysis.
+
 **Anti-cheat:** the driver runs inside SteamVR's own driver host (`vrserver.exe`), not inside any
 game, and only changes the finger data SteamVR passes on. Still, if a game's rules forbid input
 modifications, follow those rules.
@@ -166,6 +182,10 @@ dotnet run --project gui -c Release
 ```
 
 ### Linux (driver only)
+
+> **Experimental.** The Linux build is checked in CI, and its contributor reported it working. The
+> project author has not tested it on a Linux PC. It does not use the Windows settings app or shared
+> memory. A `bin/linuxarm64/` build is possible, but has not been tried on ARM64 hardware.
 
 The driver also builds as a native Linux SteamVR driver (`bin/linux64/driver_roy_finger_smoother.so`,
 or `bin/linuxarm64/` when built on 64-bit ARM). There is no settings app on Linux: the driver reads

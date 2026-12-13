@@ -132,13 +132,14 @@ public static class SteamVrStartup
             if (string.IsNullOrEmpty(exePath) ||
                 exePath.EndsWith("dotnet.exe", StringComparison.OrdinalIgnoreCase)) return;
 
-            string? registered = null;
-            if (File.Exists(ManifestPath))
-            {
-                registered = JsonNode.Parse(File.ReadAllText(ManifestPath))?["applications"]?[0]?["binary_path_windows"]?.GetValue<string>();
-            }
-            if (string.IsNullOrEmpty(registered) ||
-                (!string.Equals(registered, exePath, StringComparison.OrdinalIgnoreCase) && !File.Exists(registered)))
+            // Rewritten only when the file is missing or registers an exe that certainly no longer exists.
+            // An unreadable file, or one naming another copy that exists, is left alone.
+            var state = ReadRegisteredExe(out string? registered);
+            bool stale = state == ManifestState.Missing ||
+                         (state == ManifestState.Readable &&
+                          !string.Equals(registered, exePath, StringComparison.OrdinalIgnoreCase) &&
+                          App.BelongsToThisCopy(registered));
+            if (stale)
             {
                 TryWriteManifest(exePath, out _);
             }
@@ -150,18 +151,43 @@ public static class SteamVrStartup
     }
 
     /// <summary>The exe recorded in our .vrmanifest, or null when there is no manifest.</summary>
-    public static string? ReadRegisteredExe()
+    public enum ManifestState
     {
+        /// <summary>There is no manifest file.</summary>
+        Missing,
+        /// <summary>The file was read and names an exe (in <c>exe</c>).</summary>
+        Readable,
+        /// <summary>The file exists (or could not be checked) but its exe could not be determined.</summary>
+        Unreadable,
+    }
+
+    /// <summary>
+    /// Reads which exe our manifest file registers. File.Exists returns false on access errors too, so
+    /// "missing" is decided from the exception type: an unreadable file is never mistaken for a missing one.
+    /// </summary>
+    public static ManifestState ReadRegisteredExe(out string? exe)
+    {
+        exe = null;
         try
         {
-            if (!File.Exists(ManifestPath)) return null;
-            return JsonNode.Parse(File.ReadAllText(ManifestPath))?["applications"]?[0]?["binary_path_windows"]?.GetValue<string>();
+            string text = File.ReadAllText(ManifestPath);
+            exe = JsonNode.Parse(text)?["applications"]?[0]?["binary_path_windows"]?.GetValue<string>();
+            return string.IsNullOrWhiteSpace(exe) ? ManifestState.Unreadable : ManifestState.Readable;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return ManifestState.Missing;
         }
         catch
         {
-            return null;
+            exe = null;
+            return ManifestState.Unreadable;
         }
     }
+
+    /// <summary>The exe our manifest registers, or null if there is none or it cannot be determined.</summary>
+    public static string? ReadRegisteredExe() =>
+        ReadRegisteredExe(out string? exe) == ManifestState.Readable ? exe : null;
 
     /// <summary>Deletes our .vrmanifest file (best effort).</summary>
     public static void DeleteManifestFile()
@@ -194,9 +220,30 @@ public static class SteamVrStartup
             return false;
         }
 
+        // Turning on replaces the manifest file before SteamVR is asked to register it. If a later step fails,
+        // the previous file (possibly another copy's registration) is put back, or our new file is removed.
+        bool manifestReplaced = false;
+        bool succeeded = false;
+        string? previousManifest = null;
+        bool hadPreviousManifest = false;
         if (enable)
         {
+            try
+            {
+                previousManifest = File.ReadAllText(ManifestPath);
+                hadPreviousManifest = true;
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+            }
+            catch (Exception ex)
+            {
+                // Cannot tell what is there: do not overwrite something that might belong to another copy
+                error = Loc.Format("S.Svr.ManifestWriteFailed", ex.Message);
+                return false;
+            }
             if (!TryWriteManifest(exePath!, out error)) return false;
+            manifestReplaced = true;
         }
 
         IntPtr lib;
@@ -281,9 +328,15 @@ public static class SteamVrStartup
             }
             else
             {
-                setAuto(AppKey, false);  // 未登録の場合のエラーは無視し、下で結果を確認する
+                // Errors are logged, not fatal: when the app is not registered these calls fail harmlessly.
+                // The result is decided by GetApplicationAutoLaunch below.
+                int setErr = setAuto(AppKey, false);
                 var remove = GetTableFn<RemoveApplicationManifestFn>(table, FnRemoveApplicationManifest);
-                remove(ManifestPath);
+                int removeErr = remove(ManifestPath);
+                if (setErr != 0 || removeErr != 0)
+                {
+                    ConfigStorage.Log($"SteamVR: turning off returned SetApplicationAutoLaunch={setErr}, RemoveApplicationManifest={removeErr}.");
+                }
                 var getAuto = GetTableFn<GetApplicationAutoLaunchFn>(table, FnGetApplicationAutoLaunch);
                 if (getAuto(AppKey))
                 {
@@ -300,6 +353,7 @@ public static class SteamVrStartup
                 {
                 }
             }
+            succeeded = true;
             return true;
         }
         catch (Exception ex)
@@ -310,6 +364,29 @@ public static class SteamVrStartup
         finally
         {
             if (initialized) shutdown?.Invoke();
+            if (manifestReplaced && !succeeded) RestorePreviousManifest(hadPreviousManifest, previousManifest);
+        }
+    }
+
+    private static void RestorePreviousManifest(bool hadPrevious, string? previous)
+    {
+        try
+        {
+            if (hadPrevious)
+            {
+                // Same as TryWriteManifest: write a temporary file, then replace in one step
+                string tmpPath = ManifestPath + ".tmp";
+                File.WriteAllText(tmpPath, previous!, new System.Text.UTF8Encoding(false));
+                File.Move(tmpPath, ManifestPath, overwrite: true);
+            }
+            else
+            {
+                File.Delete(ManifestPath);
+            }
+        }
+        catch (Exception ex)
+        {
+            ConfigStorage.Log($"SteamVR: could not restore the previous manifest file. {ex.GetType().Name}");
         }
     }
 
