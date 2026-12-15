@@ -8,11 +8,19 @@ namespace FingerSmootherGui;
 
 public partial class App : Application
 {
+#if ROY_OWNER_PREVIEW
+    // Names and exit receipt are scoped by mode in OwnerPreview.cs.
+#elif ROY_PREVIEW
+    private const string SingleInstanceMutexName = @"Local\RoyFingerSmootherPreviewSingleInstance";
+    private const string ActivateEventName = @"Local\RoyFingerSmootherPreviewActivate";
+    private const string QuitEventName = @"Local\RoyFingerSmootherPreviewQuit";
+#else
     private const string SingleInstanceMutexName = "Local\\RoyFingerSmootherSingleInstance";
     private const string ActivateEventName = "Local\\RoyFingerSmootherActivate";
     /// <summary>Signalled by "--quit" (used by the installer) to make a running instance exit cleanly.</summary>
     private const string QuitEventName = "Local\\RoyFingerSmootherQuit";
 
+#endif
     private Mutex? _singleInstanceMutex;
     private bool _ownsMutex;
     private EventWaitHandle? _activateEvent;
@@ -29,9 +37,26 @@ public partial class App : Application
 
         bool HasArg(string name) => e.Args.Any(a => a.Equals(name, StringComparison.OrdinalIgnoreCase));
 
+#if ROY_PREVIEW
+#if ROY_OWNER_DEMO_ONLY
+        if (e.Args is not (["--preview-demo"] or ["--preview-demo", "--preview-root", _]))
+        {
+            Shutdown(2);
+            return;
+        }
+#endif
+        if (!PreviewOptions.Configure(e.Args))
+        {
+            Shutdown(2);
+            return;
+        }
+#endif
         // ----- Installer / uninstaller switches (no window, no single-instance check) -----
         if (HasArg("--quit"))
         {
+#if ROY_OWNER_PREVIEW
+            Shutdown(RequestOwnerExit());
+#else
             // Return only after the running instance has really exited, so the installer can replace
             // or delete RoyFingerSmoother.exe / .dll without a sharing violation.
             if (SignalNamedEvent(QuitEventName))
@@ -39,8 +64,10 @@ public partial class App : Application
                 WaitForOtherInstancesToExit(TimeSpan.FromSeconds(5));
             }
             Shutdown(0);
+#endif
             return;
         }
+#if !ROY_PREVIEW
         if (HasArg("--unregister-startup"))
         {
             // Remove the auto start registrations that belong to this copy of the app (SteamVR and Windows).
@@ -106,6 +133,7 @@ public partial class App : Application
             return;
         }
 
+#endif
         _singleInstanceMutex = new Mutex(true, SingleInstanceMutexName, out bool createdNew);
         _ownsMutex = createdNew;
         bool startMinimized = HasArg("--minimized");
@@ -133,6 +161,13 @@ public partial class App : Application
             return;
         }
 
+#if ROY_OWNER_PREVIEW && !ROY_OWNER_DEMO_ONLY
+        if (!PreviewOptions.Isolated && !PreviewImport.Prepare(startMinimized))
+        {
+            Shutdown(2);
+            return;
+        }
+#endif
         SharedMemoryClient shm;
         try
         {
@@ -163,13 +198,23 @@ public partial class App : Application
         MainWindow = mainWindow;
         if (!startMinimized)
         {
-            mainWindow.Show();
+#if ROY_OWNER_PREVIEW
+            if (!PreviewOptions.Isolated) { mainWindow.Show(); mainWindow.OpenAssist(); }
+            else if (PreviewOptions.Demo) mainWindow.OpenAssist();
+            else
+#endif
+                mainWindow.Show();
         }
 
         _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
         _activateWait = ThreadPool.RegisterWaitForSingleObject(
             _activateEvent,
-            (_, _) => Dispatcher.BeginInvoke(() => (MainWindow as MainWindow)?.ShowAndActivate()),
+            (_, _) => Dispatcher.BeginInvoke(() => {
+                (MainWindow as MainWindow)?.ShowAndActivate();
+#if ROY_OWNER_PREVIEW
+                if (!PreviewOptions.Isolated) mainWindow.OpenAssist();
+#endif
+            }),
             null,
             Timeout.Infinite,
             executeOnlyOnce: false);
@@ -181,6 +226,16 @@ public partial class App : Application
             null,
             Timeout.Infinite,
             executeOnlyOnce: true);
+#if ROY_OWNER_PREVIEW
+        PublishOwnerProcess();
+        if (PreviewOptions.Isolated)
+        {
+            long hwnd = new System.Windows.Interop.WindowInteropHelper(mainWindow).EnsureHandle().ToInt64();
+            using var ready = new System.IO.FileStream(System.IO.Path.Combine(PreviewOptions.Settings, "owner-ready.json"),
+                System.IO.FileMode.CreateNew, System.IO.FileAccess.Write);
+            System.Text.Json.JsonSerializer.Serialize(ready, new { hwnd });
+        }
+#endif
     }
 
     /// <summary>
@@ -252,6 +307,13 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+#if ROY_OWNER_PREVIEW
+        if (MainWindow is MainWindow window && window.OwnerExitCode != 0)
+            e.ApplicationExitCode = window.OwnerExitCode;
+        result?.Write(4, e.ApplicationExitCode);
+        result?.Dispose();
+        resultMap?.Dispose();
+#endif
         _activateWait?.Unregister(null);
         _activateEvent?.Dispose();
         _quitWait?.Unregister(null);

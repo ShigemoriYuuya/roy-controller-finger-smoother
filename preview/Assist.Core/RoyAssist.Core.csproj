@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="standard_v1.json" LogicalName="RoyAssist.Standard.json" />
+    <InternalsVisibleTo Include="RoyAssist.Core.Tests" />
+    <InternalsVisibleTo Include="Isolation.Tests" />
+  </ItemGroup>
+</Project>

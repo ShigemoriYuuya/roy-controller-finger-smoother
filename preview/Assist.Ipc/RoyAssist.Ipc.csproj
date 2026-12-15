@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Assist.Core/RoyAssist.Core.csproj" />
+    <EmbeddedResource Include="../Assist.Core/standard_v1.json" LogicalName="RoyAssist.Ipc.DemoStandard" />
+    <InternalsVisibleTo Include="RoyAssist.Ipc.Tests" />
+    <InternalsVisibleTo Include="Isolation.Tests" />
+  </ItemGroup>
+</Project>

@@ -2,6 +2,16 @@
 cmake_minimum_required(VERSION 3.20)
 project(finger_smoother LANGUAGES CXX)
 
+option(ROY_SMOOTHER_PREVIEW "Add the isolated Roy Assist channel (Windows x64)" OFF)
+option(ROY_SMOOTHER_OWNER "Windows x64 Owner.3, explicit opt-in B2 hardware preview" OFF)
+if(ROY_SMOOTHER_OWNER AND NOT ROY_SMOOTHER_PREVIEW)
+    message(FATAL_ERROR "ROY_SMOOTHER_OWNER requires ROY_SMOOTHER_PREVIEW=ON")
+endif()
+option(ROY_SMOOTHER_TESTS "Build deterministic Windows preview replay tests" OFF)
+if(ROY_SMOOTHER_PREVIEW AND NOT WIN32)
+    message(FATAL_ERROR "Roy Assist preview requires Windows; leave ROY_SMOOTHER_PREVIEW off on Linux.")
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
@@ -118,6 +128,10 @@ add_library(driver_roy_finger_smoother SHARED
     src/driver_finger_smoother.cpp
 )
 
+if(ROY_SMOOTHER_PREVIEW)
+    target_compile_definitions(driver_roy_finger_smoother PRIVATE ROY_SMOOTHER_PREVIEW=1)
+endif()
+
 target_include_directories(driver_roy_finger_smoother PRIVATE
     "${THIRD_PARTY_INC}"
     "${CMAKE_SOURCE_DIR}/../shared"
@@ -163,9 +177,17 @@ endif()
 
 # Release configurations go to build/roy_finger_smoother (the folder registered with SteamVR);
 # Debug goes to build/debug/roy_finger_smoother so it never collides with it.
-set(DRIVER_OUT_DIR "${CMAKE_BINARY_DIR}/roy_finger_smoother")
+set(DRIVER_NAME roy_finger_smoother)
+set(DRIVER_MANIFEST driver.vrdrivermanifest)
+if(ROY_SMOOTHER_OWNER)
+    set(DRIVER_NAME roy_finger_smoother_owner3)
+    set(DRIVER_MANIFEST owner.vrdrivermanifest)
+    target_compile_definitions(driver_roy_finger_smoother PRIVATE ROY_SMOOTHER_OWNER=1)
+    set_target_properties(driver_roy_finger_smoother PROPERTIES OUTPUT_NAME "driver_${DRIVER_NAME}")
+endif()
+set(DRIVER_OUT_DIR "${CMAKE_BINARY_DIR}/${DRIVER_NAME}")
 set(DRIVER_BIN_DIR "${DRIVER_OUT_DIR}/bin/${DRIVER_PLATFORM}")
-set(DRIVER_DEBUG_OUT_DIR "${CMAKE_BINARY_DIR}/debug/roy_finger_smoother")
+set(DRIVER_DEBUG_OUT_DIR "${CMAKE_BINARY_DIR}/debug/${DRIVER_NAME}")
 set(DRIVER_DEBUG_BIN_DIR "${DRIVER_DEBUG_OUT_DIR}/bin/${DRIVER_PLATFORM}")
 
 # RUNTIME_* places the Windows DLL, LIBRARY_* the Linux .so
@@ -182,8 +204,16 @@ endforeach()
 
 foreach(_out_dir IN ITEMS "${DRIVER_OUT_DIR}" "${DRIVER_DEBUG_OUT_DIR}")
     configure_file(
-        "${CMAKE_SOURCE_DIR}/resources/driver.vrdrivermanifest"
+        "${CMAKE_SOURCE_DIR}/resources/${DRIVER_MANIFEST}"
         "${_out_dir}/driver.vrdrivermanifest"
         COPYONLY
     )
 endforeach()
+
+if(ROY_SMOOTHER_TESTS)
+    if(NOT ROY_SMOOTHER_PREVIEW)
+        message(FATAL_ERROR "Tests require -DROY_SMOOTHER_PREVIEW=ON.")
+    endif()
+    enable_testing()
+    add_subdirectory(tests)
+endif()

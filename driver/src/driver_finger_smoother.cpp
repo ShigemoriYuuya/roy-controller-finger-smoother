@@ -38,6 +38,13 @@
 #include <thread>
 #include <utility>
 
+#if defined(_WIN32) && defined(ROY_SMOOTHER_PREVIEW)
+#include "preview_alpha.hpp"
+#ifdef ROY_SMOOTHER_OWNER
+#include "owner_registration.hpp"
+#endif
+#endif
+
 namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
@@ -96,10 +103,20 @@ SharedConfigPayload MakeDefaultPayload() {
 std::filesystem::path GetConfigJsonPathUnchecked() {
 #ifdef _WIN32
     PWSTR appDataPath = nullptr;
+#ifdef ROY_SMOOTHER_PREVIEW
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &appDataPath))) {
+#else
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appDataPath))) {
+#endif
         std::filesystem::path p(appDataPath);
         CoTaskMemFree(appDataPath);
+#ifdef ROY_SMOOTHER_OWNER
+        return p / L"RoyFingerSmootherPublicPreview" / L"config.json";
+#elif defined(ROY_SMOOTHER_PREVIEW)
+        return p / L"RoyFingerSmootherPreview" / L"config.json";
+#else
         return p / L"RoyFingerSmoother" / L"config.json";
+#endif
     }
 #else
     if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) {
@@ -176,12 +193,37 @@ JsonLoadResult LoadPayloadFromJson(SharedConfigPayload& payload) {
         const auto size = std::filesystem::file_size(path, ec);
         if (ec || size > kMaxConfigFileBytes) return JsonLoadResult::Failed;
 
+#ifdef ROY_SMOOTHER_OWNER
+        if (!owner::ordinary(path,false)) return JsonLoadResult::Failed;
+#endif
         std::ifstream ifs(path, std::ios::binary);
         if (!ifs.is_open()) return JsonLoadResult::Failed;
         nlohmann::json j;
+#ifdef ROY_SMOOTHER_OWNER
+        j = nlohmann::json::parse(ifs);
+#else
         ifs >> j;
+#endif
         if (!j.is_object()) return JsonLoadResult::Failed;  // null, [] or a number is not a config file
 
+#ifdef ROY_SMOOTHER_OWNER
+        if (!j.contains("schemaVersion") || j.at("schemaVersion") != 2 ||
+            !j.contains("masterEnabled") || !j.at("masterEnabled").is_boolean() ||
+            !j.at("linkLeftRight").is_boolean() || !j.at("left").is_object() ||
+            !j.at("right").is_object()) return JsonLoadResult::Failed;
+        for (auto side : {"left","right"}) {
+            for (auto key : {"thumb","index","middle","ring","pinky","aux"}) {
+                const auto& f = j.at(side).at(key);
+                const auto valid = [&](const char* param, float lo, float hi) {
+                    const auto& value = f.at(param);
+                    return value.is_number() && value.get<float>() >= lo && value.get<float>() <= hi;
+                };
+                if (!f.at("enabled").is_boolean() || !valid("minCutoff", 0.1f, 30.f) ||
+                    !valid("beta", 0.f, 20.f) || !valid("dCutoff", 0.1f, 20.f) ||
+                    !valid("deadzoneDeg", 0.f, 15.f)) return JsonLoadResult::Failed;
+            }
+        }
+#endif
         SharedConfigPayload loaded = payload;  // adopted only after everything parsed
         if (j.contains("masterEnabled") && j["masterEnabled"].is_boolean()) {
             loaded.masterEnabled = j["masterEnabled"].get<bool>() ? 1u : 0u;
@@ -319,6 +361,27 @@ bool IsFiniteTransform(const vr::VRBoneTransform_t& t) {
            std::isfinite(t.position.v[2]) && std::isfinite(t.position.v[3]);
 }
 
+#ifdef ROY_SMOOTHER_OWNER
+// Reject only gross position corruption. This is a numerical guard, not a
+// calibration range or an estimate of a user's hand size.
+constexpr float kOwnerPositionBound=1000.f;
+bool OwnerPositionInBounds(const vr::VRBoneTransform_t& t) {
+    const auto& p=t.position.v;
+    return std::abs(p[0])<=kOwnerPositionBound && std::abs(p[1])<=kOwnerPositionBound &&
+           std::abs(p[2])<=kOwnerPositionBound;
+}
+bool OwnerObservationValid(const vr::VRBoneTransform_t* pose) {
+    for (unsigned i=0;i<kHandBoneCount;++i) {
+        const auto& b=pose[i];
+        const auto& q=b.orientation;
+        const float rotation[]={q.w,q.x,q.y,q.z};
+        if (!IsFiniteTransform(b) || !OwnerPositionInBounds(b) ||
+            std::abs(b.position.v[3])>kOwnerPositionBound || !alpha::unit(rotation,4,.02)) return false;
+    }
+    return true;
+}
+#endif
+
 struct BoneFilterState {
     bool initialized = false;
     vr::VRBoneTransform_t prevTransform{};
@@ -337,7 +400,11 @@ struct BoneFilterState {
         // cannot be normalized): pass it through and start over from the next valid one, so the filter is
         // never initialized from it (the check at the end covers overflow inside the filter)
         vr::HmdQuaternionf_t rawQ;
-        if (!IsFiniteTransform(target) || !TryNormalizeQuat(target.orientation, rawQ)) {
+        if (!IsFiniteTransform(target) ||
+#ifdef ROY_SMOOTHER_OWNER
+            !OwnerPositionInBounds(target) ||
+#endif
+            !TryNormalizeQuat(target.orientation, rawQ)) {
             initialized = false;
             return target;
         }
@@ -431,6 +498,15 @@ struct HandleInfo {
     vr::PropertyContainerHandle_t container = vr::k_ulInvalidPropertyContainer;
     uint32_t callsUntilRoleRetry = 0;  // calls left until the next RoleHint retry
     uint32_t roleRetryCount = 0;       // number of RoleHint retries done
+#ifdef ROY_SMOOTHER_PREVIEW
+#ifdef ROY_SMOOTHER_OWNER
+    std::array<char,128> device{};
+    uint64_t seen{}, verifiedAt{};
+#endif
+    int hand = -1;  // Only an exact skeleton path can qualify for Assist.
+    bool verified = false;
+    uint64_t instance = 0;  // Detect handle reuse during an out-of-lock property query.
+#endif
 };
 
 // RoleHint retries for handles of unknown side: about every second (90 calls), at most 30 times
@@ -440,6 +516,14 @@ constexpr uint32_t kMaxRoleRetries = 30;
 std::mutex g_StateMutex;
 std::map<vr::VRInputComponentHandle_t, HandleInfo> g_HandleInfo;
 std::map<StreamKey, SkeletonStreamState> g_StreamStates;
+#ifdef ROY_SMOOTHER_OWNER
+#include "owner_identity.hpp"
+// Factory and the fixture session are mutually exclusive, including during setup.
+// Once a real provider has been handed out, fixture mode is unavailable until exit.
+enum class OwnerUse { Idle, Fixture, Driver };
+std::atomic<OwnerUse> g_OwnerUse{OwnerUse::Idle};
+std::chrono::steady_clock::time_point g_fixtureTime{};
+#endif
 bool g_LoggedFirstHit = false;
 // Set while the master switch is off. The next filtered call drops every stream's history, so turning the
 // correction back on does not resume from the pose the hand had when it was turned off.
@@ -584,14 +668,30 @@ vr::EVRInputError HandleCreateSkeleton(
         *pHandle != vr::k_ulInvalidInputComponentHandle) {
         HandSide side = DetectSideFromStrings(pchName, pchSkeletonPath);
         const char* source = "path";
+#ifndef ROY_SMOOTHER_OWNER
         if (side == HandSide::Unknown) {
             side = DetectSideFromRoleHint(ulContainer);
             source = (side == HandSide::Unknown) ? "none" : "roleHint";
         }
+#endif
 
         {
             std::lock_guard<std::mutex> lock(g_StateMutex);
+#ifdef ROY_SMOOTHER_OWNER
+            const int h=alpha::hand(pchSkeletonPath);
+            if (h>=0 && ContainsCaseInsensitive(pchName,h?"left":"right")) side=HandSide::Unknown;
+            identity::created(*pHandle,ulContainer,side,h,GetTickCount64());
+#elif defined(ROY_SMOOTHER_PREVIEW)
+            auto& entry = g_HandleInfo[*pHandle];
+            if (entry.hand >= 0) alpha::streams[entry.hand].reset();
+            entry = HandleInfo{side, ulContainer};
+            static uint64_t nextInstance = 0;  // protected by g_StateMutex
+            entry.instance = ++nextInstance;
+            entry.hand = alpha::hand(pchSkeletonPath);
+            if (entry.hand >= 0) alpha::streams[entry.hand].reset();
+#else
             g_HandleInfo[*pHandle] = HandleInfo{side, ulContainer};
+#endif
             // Handles may be reused: drop any old filter state of this handle
             for (auto it = g_StreamStates.begin(); it != g_StreamStates.end();) {
                 it = (it->first.first == *pHandle) ? g_StreamStates.erase(it) : std::next(it);
@@ -644,12 +744,22 @@ vr::EVRInputError HandleUpdateSkeleton(
     }
 
     std::array<vr::VRBoneTransform_t, kHandBoneCount> smoothed{};
+#ifdef ROY_SMOOTHER_PREVIEW
+    alpha::Frame frame{};
+    int hand = -1;
+#endif
     auto now = std::chrono::steady_clock::now();
+#ifdef ROY_SMOOTHER_OWNER
+    if (g_OwnerUse.load()==OwnerUse::Fixture) now=g_fixtureTime;
+#endif
 
     {
-        std::lock_guard<std::mutex> lock(g_StateMutex);
+        std::unique_lock<std::mutex> lock(g_StateMutex);
         if (g_StreamsStale.exchange(false, std::memory_order_relaxed)) {
             g_StreamStates.clear();  // the correction was off: start every stream from its current pose
+#ifdef ROY_SMOOTHER_PREVIEW
+            for (auto& stream : alpha::streams) stream.reset();
+#endif
         }
         if (!g_LoggedFirstHit) {
             LogMsg("[RoyFingerSmoother] UpdateSkeletonComponent intercepted successfully.\n");
@@ -657,6 +767,16 @@ vr::EVRInputError HandleUpdateSkeleton(
         }
 
         auto it = g_HandleInfo.find(ulComponent);
+#ifdef ROY_SMOOTHER_OWNER
+        // Never guess a hand. Unknown callbacks pass through and mute research;
+        // other handles still require current, unambiguous identity to filter.
+        const auto tick=GetTickCount64();
+        if (it==g_HandleInfo.end()) identity::missed(tick);
+        if (it==g_HandleInfo.end() || !identity::claim(ulComponent,it->second,tick)) {
+            lock.unlock();
+            return origFn(thisPtr,ulComponent,eMotionRange,pTransforms,unTransformCount);
+        }
+#else
         if (it == g_HandleInfo.end()) {
             // A handle whose CreateSkeletonComponent was missed because of the driver load order.
             // There is no reliable hint, so guess "Left unless a left hand is known, else Right" and log it.
@@ -703,6 +823,7 @@ vr::EVRInputError HandleUpdateSkeleton(
                 LogMsg(logBuf);
             }
         }
+#endif
         const HandSide side = it->second.side;
 
         const HandConfigBlock& handCfg =
@@ -735,9 +856,44 @@ vr::EVRInputError HandleUpdateSkeleton(
                     pTransforms[i], dt, handCfg.fingers[group]);
             }
         }
+#ifdef ROY_SMOOTHER_PREVIEW
+        // Only mutate the outbound copy. Frame::pose[1] is captured before B2,
+        // even when no command, or an explicit Assist OFF, is present.
+        hand = it->second.hand;
+#ifdef ROY_SMOOTHER_OWNER
+        // A bad R1 sample must split this hand's window even if the reader
+        // skipped this frame. Leave the opposite hand and live output alone.
+        if (eMotionRange==vr::VRSkeletalMotionRange_WithoutController &&
+            (!OwnerObservationValid(pTransforms) || !OwnerObservationValid(smoothed.data()))) {
+            if (alpha::streams[hand].last) alpha::streams[hand].reset();
+        } else if (identity::observationReady(tick))
+#else
+        if (it->second.verified && alpha::unique(g_HandleInfo, ulComponent, hand) &&
+            side == (hand ? HandSide::Right : HandSide::Left))
+#endif
+        {
+            alpha::streams[hand].sample(hand, unsigned(eMotionRange), GetTickCount64(),
+                                        pTransforms, smoothed.data(), frame);
+        }
+#endif
     }
 
+#ifdef ROY_SMOOTHER_PREVIEW
+    const auto result = origFn(thisPtr, ulComponent, eMotionRange, smoothed.data(), unTransformCount);
+    if (result == vr::VRInputError_None && frame.time) {
+#ifdef ROY_SMOOTHER_OWNER
+        // A Create or verification change can race the original sink.
+        std::lock_guard<std::mutex> lock(g_StateMutex);
+        const auto it=g_HandleInfo.find(ulComponent);
+        if (it==g_HandleInfo.end() || it->second.hand!=hand || frame.gen!=alpha::streams[hand].gen ||
+            !identity::unique(ulComponent,it->second,GetTickCount64())) return result;
+#endif
+        alpha::report(hand, frame);
+    }
+    return result;
+#else
     return origFn(thisPtr, ulComponent, eMotionRange, smoothed.data(), unTransformCount);
+#endif
 }
 
 template <int Slot>
@@ -840,9 +996,16 @@ void InitSharedMemory() {
 
     // config.json first, so its values apply even if the shared memory cannot be created
     SharedConfigPayload initial = MakeDefaultPayload();
+#ifdef ROY_SMOOTHER_OWNER
+    if (LoadPayloadFromJson(initial) != JsonLoadResult::Loaded) {
+        initial.masterEnabled = 0;
+        LogMsg("[RoyFingerSmoother] Settings unavailable; pass-through until GUI confirmation.\n");
+    }
+#else
     if (LoadPayloadFromJson(initial) == JsonLoadResult::Failed) {
         LogMsg("[RoyFingerSmoother] config.json could not be read; using built-in defaults until the app sends settings.\n");
     }
+#endif
     {
         std::lock_guard<std::mutex> lock(g_ConfigMutex);
         g_ActiveConfig = initial;
@@ -898,6 +1061,16 @@ void PollSharedMemory() {
         // Also while no skeleton update arrives (e.g. controllers idle): OFF -> ON must still drop the history
         if (updated.masterEnabled == 0) g_StreamsStale.store(true, std::memory_order_relaxed);
         std::lock_guard<std::mutex> lock(g_ConfigMutex);
+#ifdef ROY_SMOOTHER_OWNER
+        // End an observation epoch when effective smoothing changes. Never feed
+        // that change back to the legacy filter or treat an unchanged re-send as a reset.
+        auto previous=g_ActiveConfig;
+        previous.configRevision=updated.configRevision;
+        if (std::memcmp(&previous,&updated,sizeof updated)) {
+            std::lock_guard<std::mutex> state(g_StateMutex);
+            for (auto& stream:alpha::streams) stream.reset();
+        }
+#endif
         g_ActiveConfig = updated;
         g_LastAppliedRevision = rev;
     }
@@ -914,9 +1087,90 @@ void CleanupSharedMemory() {
     }
 }
 
+#ifdef ROY_SMOOTHER_PREVIEW
+#ifdef ROY_SMOOTHER_OWNER
+void PollRoyIdentity() { identity::poll(); }
+#else
+void UpdateRoyVerification(vr::VRInputComponentHandle_t key, const HandleInfo& snapshot, bool verified) {
+    std::lock_guard<std::mutex> lock(g_StateMutex);
+    auto it = g_HandleInfo.find(key);
+    if (it == g_HandleInfo.end() || it->second.instance != snapshot.instance) return;
+    if (it->second.verified != verified) alpha::streams[snapshot.hand].reset();
+    it->second.verified = verified;
+}
+
+// RunFrame only: property queries never run on the input callback or under its lock.
+void PollRoyIdentity() {
+    static uint64_t last = 0;
+    const auto now = GetTickCount64();
+    if (!alpha::link || now - last < 200) return;
+    last = now;
+    std::array<std::pair<vr::VRInputComponentHandle_t, HandleInfo>, 8> snapshot{};
+    size_t count = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_StateMutex);
+        if (g_HandleInfo.size() > snapshot.size()) return;
+        for (const auto& row : g_HandleInfo) {
+            if (row.second.hand >= 0) snapshot[count++] = row;
+        }
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const auto& [key, info] = snapshot[i];
+        auto props = vr::VRProperties();
+        bool verified = false;
+        if (props && info.container != vr::k_ulInvalidPropertyContainer) {
+            char model[128]{}, type[128]{};
+            vr::ETrackedPropertyError modelError{}, typeError{};
+            props->GetStringProperty(info.container, vr::Prop_ModelNumber_String, model, sizeof model, &modelError);
+            props->GetStringProperty(info.container, vr::Prop_ControllerType_String, type, sizeof type, &typeError);
+            const int role = props->GetInt32Property(info.container, vr::Prop_ControllerRoleHint_Int32);
+            verified = !modelError && !typeError && alpha::identity(info.hand, model, type, role);
+        }
+        UpdateRoyVerification(key, info, verified);
+    }
+}
+
+#endif
+
+void InitSettings() {
+#ifdef ROY_SMOOTHER_OWNER
+    // Claim the single producer before touching a shared GUI status block.
+    alpha::start();
+    if (!alpha::compatible()) return;
+#endif
+    InitSharedMemory();
+    LARGE_INTEGER counter{};
+    QueryPerformanceCounter(&counter);
+    for (uint64_t h = 0; h < 2; ++h) {
+        alpha::streams[h] = {};
+        alpha::streams[h].gen = (uint64_t(counter.QuadPart) & 0x7ffffffffffffULL) + (h << 51);
+    }
+#ifndef ROY_SMOOTHER_OWNER
+    alpha::start();  // A collision disables Assist only. Never adopt a foreign channel.
+#endif
+}
+void PollSettings() {
+#ifdef ROY_SMOOTHER_OWNER
+    if (g_ShuttingDown.load()) return;
+    static uint64_t lastCheck{};
+    const uint64_t now=GetTickCount64();
+    if (now-lastCheck>=250) {
+        lastCheck=now;
+        if (!owner::noLegacyMapping()) {
+            g_ShuttingDown.store(true); // latch pass-through until process exit
+            LogMsg("[RoyOwner] Legacy driver/map detected. Restart after resolving the conflict.\n");
+            return;
+        }
+    }
+#endif
+    PollSharedMemory(); PollRoyIdentity();
+}
+void CleanupSettings() { alpha::stop(); CleanupSharedMemory(); }
+#else
 void InitSettings() { InitSharedMemory(); }
 void PollSettings() { PollSharedMemory(); }
 void CleanupSettings() { CleanupSharedMemory(); }
+#endif
 
 // -----------------------------------------------------------------------------
 // Hooks (Windows): MinHook inline-patches the function a vtable slot points to,
@@ -1241,7 +1495,20 @@ public:
 
         VR_INIT_SERVER_DRIVER_CONTEXT(pDriverContext);
 
+#ifdef ROY_SMOOTHER_OWNER
+        if (!owner::allowStartup()) {
+            LogMsg("[RoyOwner] Registration or legacy-map preflight failed. No hooks installed.\n");
+            return vr::VRInitError_Driver_Failed;
+        }
+#endif
         InitSettings();
+#ifdef ROY_SMOOTHER_OWNER
+        if (!g_SharedMem || !alpha::compatible() || !owner::noLegacyMapping()) {
+            LogMsg("[RoyOwner] Missing or conflicting mappings. No hooks installed.\n");
+            CleanupSettings();
+            return vr::VRInitError_Driver_Failed;
+        }
+#endif
 
         if (!HookBackendInit()) {
             LogMsg("[RoyFingerSmoother] Hook setup failed.\n");
@@ -1340,7 +1607,11 @@ public:
             }
         }
 
+#ifdef ROY_SMOOTHER_OWNER
+        if (updateSlot == 0 || createSlot == 0) {
+#else
         if (updateSlot == 0) {
+#endif
             LogMsg("[RoyFingerSmoother] No IVRDriverInput interface could be hooked.\n");
             HookBackendUninit();
             CleanupSettings();
@@ -1431,6 +1702,13 @@ ROY_EXPORT void* HmdDriverFactory(
     int* pReturnCode) {
     if (pInterfaceName &&
         0 == std::strcmp(vr::IServerTrackedDeviceProvider_Version, pInterfaceName)) {
+#ifdef ROY_SMOOTHER_OWNER
+        OwnerUse expected=OwnerUse::Idle;
+        if (!g_OwnerUse.compare_exchange_strong(expected,OwnerUse::Driver) && expected!=OwnerUse::Driver) {
+            if (pReturnCode) *pReturnCode=vr::VRInitError_Driver_Failed;
+            return nullptr;
+        }
+#endif
         if (pReturnCode) {
             *pReturnCode = vr::VRInitError_None;
         }
@@ -1441,3 +1719,7 @@ ROY_EXPORT void* HmdDriverFactory(
     }
     return nullptr;
 }
+
+#ifdef ROY_SMOOTHER_OWNER
+#include "owner_isolated.hpp"
+#endif

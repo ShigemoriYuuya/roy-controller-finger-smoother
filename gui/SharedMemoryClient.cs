@@ -12,6 +12,9 @@ public sealed class SharedMemoryClient : IDisposable
     private readonly MemoryMappedViewAccessor _accessor;
     private uint _evenRevision = 2;
 
+#if ROY_PREVIEW
+    internal event Action? SmoothingChanged;
+#endif
     public SharedMemoryClient()
     {
         // C++ shared_config.hpp との構造体サイズ完全一致を保証
@@ -64,6 +67,9 @@ public sealed class SharedMemoryClient : IDisposable
         // 3. 偶数リビジョンへ確定
         _accessor.Write(SharedConfigConstants.RevisionOffset, nextEvenRev);
         _evenRevision = nextEvenRev;
+#if ROY_PREVIEW
+        SmoothingChanged?.Invoke();
+#endif
     }
 
     public DriverStatusBlock ReadDriverStatus()

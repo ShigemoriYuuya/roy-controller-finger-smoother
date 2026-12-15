@@ -15,11 +15,13 @@ namespace FingerSmootherGui;
 
 public partial class MainWindow : Window
 {
+#if !ROY_PREVIEW
     // Windows auto start (HKCU Run) was removed in 1.0.2; SteamVR auto start covers the use case, and a Run entry
     // written from a sandboxed process (MSIX virtualization) silently never worked. Only clean-up code remains.
     private const string RunRegistryKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunAppValueName = "RoyControllerFingerSmoother";
 
+#endif
     private readonly SharedMemoryClient _shm;
     private readonly DispatcherTimer _statusTimer;
     private readonly DispatcherTimer _saveDebounceTimer;
@@ -80,6 +82,10 @@ public partial class MainWindow : Window
         var load = ConfigStorage.Load();
         _config = load.Model;
         _isProtectedMode = load.Status == ConfigLoadStatus.Unreadable;
+#if ROY_OWNER_PREVIEW
+        // A backup of broken JSON is not a usable preset.
+        _isProtectedMode |= load.Status == ConfigLoadStatus.Corrupt;
+#endif
         ConfigStorage.WritesBlocked = _isProtectedMode;
         if (load.Status is ConfigLoadStatus.Unreadable or ConfigLoadStatus.Corrupt)
         {
@@ -191,10 +197,26 @@ public partial class MainWindow : Window
 
         Application.Current.SessionEnding += OnSessionEnding;
 
+#if ROY_PREVIEW
+        _preview = new PreviewHost(this, MainTabs, _shm);
+#if ROY_OWNER_PREVIEW
+        _trayIcon.Text = PreviewOptions.Demo ? "Roy Owner.3 • DEMO" :
+            PreviewOptions.Isolated ? "Roy Owner.3 • IPC TEST" : "Roy Owner.3";
+        if (!PreviewOptions.Isolated) _trayIcon.Text = "Roy Finger Smoother (Preview)";
+#else
+        _trayIcon.Text = "Roy Finger Smoother • Preview";
+#endif
+#if ROY_OWNER_PREVIEW && !ROY_OWNER_DEMO_ONLY
+        if (!PreviewOptions.Isolated) SteamVrStartup.RefreshManifestPathIfStale();
+        else
+#endif
+            SteamVrStartupCheck.Visibility = StartupNote.Visibility = Visibility.Collapsed;
+#else
         // Windows auto start was removed in 1.0.2: drop an entry left by an older version (only our own)
         RemoveLegacyAutoStartIfOwned();
         // exe を移動した場合でも SteamVR の自動起動が壊れないよう、登録済みのパスを現在の exe に合わせる
         SteamVrStartup.RefreshManifestPathIfStale();
+#endif
         SyncStartupChecks();
         SyncUiFromConfig();
         SyncLanguageCombo();
@@ -258,7 +280,13 @@ public partial class MainWindow : Window
 
     private void PushAndScheduleSave()
     {
+#if ROY_OWNER_PREVIEW
+        if (!_config.MasterEnabled) _preview?.EmergencyStop();
+        // An edit sends the entire payload, including every unrelated default.
+        if (_isProtectedMode) return;
+#else
         // Also in protected mode: the user changed a value on purpose, so it is applied for this session (but never saved).
+#endif
         _shm.PushConfig(_config);
         ScheduleSave();
     }
@@ -283,10 +311,17 @@ public partial class MainWindow : Window
         }
         if (!ConfigStorage.TrySave(_config, out error))
         {
+#if ROY_OWNER_PREVIEW
+            _smoothingSaveFailed = true;
+            _preview?.EmergencyStop();
+#endif
             // Remember it, so the exit path tries again (also for preset edits that did not go through ScheduleSave).
             _hasUnsavedChanges = true;
             return false;
         }
+#if ROY_OWNER_PREVIEW
+        _smoothingSaveFailed = false;
+#endif
         _hasUnsavedChanges = false;
         return true;
     }
@@ -299,6 +334,11 @@ public partial class MainWindow : Window
     {
         ProtectedBanner.Visibility = _isProtectedMode ? Visibility.Visible : Visibility.Collapsed;
         SaveButton.SetResourceReference(ContentProperty, _isProtectedMode ? "S.Footer.Reload" : "S.Footer.Save");
+#if ROY_OWNER_PREVIEW
+        MasterEnabledCheck.IsEnabled = LinkLeftRightCheck.IsEnabled = PresetCombo.IsEnabled =
+            PrimaryFingersGrid.IsEnabled = SecondaryFingersGrid.IsEnabled = LanguageCombo.IsEnabled =
+            _trayToggleItem.Enabled = _trayPresetMenu.Enabled = !_isProtectedMode;
+#endif
         SaveNewPresetButton.IsEnabled = !_isProtectedMode;
         ResetButton.IsEnabled = !_isProtectedMode;
         _presetUiSignature = "";
@@ -311,7 +351,11 @@ public partial class MainWindow : Window
     {
         if (!_isProtectedMode) return true;
         var load = ConfigStorage.Load(retry);
+#if ROY_OWNER_PREVIEW
+        if (load.Status != ConfigLoadStatus.Loaded) return false;
+#else
         if (load.Status == ConfigLoadStatus.Unreadable) return false;
+#endif
 
         ConfigStorage.Log($"Protected mode ended ({load.Status}).");
         _config = load.Model;
@@ -506,6 +550,10 @@ public partial class MainWindow : Window
     /// <summary>自動起動のチェック表示を実際の登録状態に合わせる（SteamVR 側 UI での変更も反映）</summary>
     private void SyncStartupChecks()
     {
+#if ROY_OWNER_PREVIEW && !ROY_OWNER_DEMO_ONLY
+        if (PreviewOptions.Isolated) return;
+#endif
+#if !ROY_PREVIEW || (ROY_OWNER_PREVIEW && !ROY_OWNER_DEMO_ONLY)
         bool prev = _suppressUiEvents;
         _suppressUiEvents = true;
         if (SteamVrStartupCheck.IsEnabled)  // 登録処理の実行中は上書きしない
@@ -513,6 +561,7 @@ public partial class MainWindow : Window
             SteamVrStartupCheck.IsChecked = SteamVrStartup.IsEnabledCached();
         }
         _suppressUiEvents = prev;
+#endif
     }
 
     public void ShowAndActivate()
@@ -535,6 +584,9 @@ public partial class MainWindow : Window
     {
         if (_cleanedUp) return;
         _cleanedUp = true;
+#if ROY_PREVIEW
+        _preview.Dispose();
+#endif
 
         _saveDebounceTimer.Stop();
         _saveFeedbackTimer.Stop();
@@ -558,6 +610,9 @@ public partial class MainWindow : Window
         icon?.Dispose();
         menu?.Dispose();
         _shm.Dispose();
+#if ROY_OWNER_PREVIEW
+        OwnerExitCode = _preview.FinishOwnerExit(_hasUnsavedChanges);
+#endif
     }
 
     private void OnSessionEnding(object sender, SessionEndingCancelEventArgs e)
@@ -566,11 +621,23 @@ public partial class MainWindow : Window
         CleanupResources();
     }
 
+#if ROY_OWNER_PREVIEW
+    private bool _smoothingSaveFailed;
+    internal bool AssistPermitted => _config.MasterEnabled && !_isProtectedMode && !_smoothingSaveFailed;
+    internal bool SmoothingError => _smoothingSaveFailed || _isProtectedMode;
+    internal void OpenAssist() => _preview.Open();
+    internal int OwnerExitCode { get; private set; }
+#endif
+
     internal void ExitApplication()
     {
         _isExplicitExit = true;
         CleanupResources();
+#if ROY_OWNER_PREVIEW
+        Application.Current.Shutdown(OwnerExitCode);
+#else
         Application.Current.Shutdown();
+#endif
     }
 
     protected override void OnClosing(CancelEventArgs e)
@@ -578,7 +645,13 @@ public partial class MainWindow : Window
         if (!_isExplicitExit)
         {
             e.Cancel = true;
+#if ROY_OWNER_PREVIEW
+            // Defer shutdown until WPF has left OnClosing; tray Exit and --quit
+            // use this same cleanup path without trying to close a window twice.
+            Dispatcher.BeginInvoke(ExitApplication);
+#else
             Hide();
+#endif
             return;
         }
         base.OnClosing(e);
@@ -1025,6 +1098,12 @@ public partial class MainWindow : Window
         }
     }
 
+#if ROY_PREVIEW
+    private readonly PreviewHost _preview;
+#endif
+#if ROY_PREVIEW && (!ROY_OWNER_PREVIEW || ROY_OWNER_DEMO_ONLY)
+    private void OnSteamVrStartupChanged(object sender, RoutedEventArgs e) { }
+#else
     /// <summary>
     /// When this process runs inside another app's MSIX package, the SteamVR registration would land in a private
     /// copy of AppData that SteamVR never reads. Explain instead of pretending it worked.
@@ -1043,6 +1122,9 @@ public partial class MainWindow : Window
     private async void OnSteamVrStartupChanged(object sender, RoutedEventArgs e)
     {
         if (_suppressUiEvents || !IsLoaded) return;
+#if ROY_OWNER_PREVIEW
+        if (PreviewOptions.Isolated) return;
+#endif
         bool want = SteamVrStartupCheck.IsChecked == true;
         if (want && RefuseWhenVirtualized(SteamVrStartupCheck)) return;
 
@@ -1063,6 +1145,8 @@ public partial class MainWindow : Window
     }
 
     /// <summary>"C:\path\app.exe" --args 形式のコマンドラインから exe のパスを取り出す</summary>
+#endif
+#if !ROY_PREVIEW
     internal static string? ExtractExePathFromCommand(string command)
     {
         command = command.Trim();
@@ -1093,4 +1177,5 @@ public partial class MainWindow : Window
         {
         }
     }
+#endif
 }

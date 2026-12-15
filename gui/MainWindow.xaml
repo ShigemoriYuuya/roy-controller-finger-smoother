@@ -86,7 +86,7 @@
         </StackPanel>
 
         <!-- メインタブ -->
-        <TabControl>
+        <TabControl x:Name="MainTabs">
             <TabItem Header="{DynamicResource S.Tab.Primary}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <UniformGrid x:Name="PrimaryFingersGrid" Columns="2" Margin="4" />
@@ -154,7 +154,7 @@
                                           Content="{DynamicResource S.Startup.SteamVr}"
                                           Margin="0,0,0,4"
                                           Checked="OnSteamVrStartupChanged" Unchecked="OnSteamVrStartupChanged" />
-                                <TextBlock Text="{DynamicResource S.Startup.Note}"
+                                <TextBlock x:Name="StartupNote" Text="{DynamicResource S.Startup.Note}"
                                            Foreground="#404040" TextWrapping="Wrap" Margin="20,0,0,12" />
                                 <StackPanel Orientation="Horizontal">
                                     <Button Content="{DynamicResource S.OpenFolder}" Margin="0,0,8,0" Height="26"

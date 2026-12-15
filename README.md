@@ -1,5 +1,15 @@
 # Roy Controller Finger Smoother
 
+## Roy Assist 1.1.0-preview.1 · Windows x64
+
+[Get preview](https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/releases/tag/preview-1.1.0-1) · [Setup and rollback](release/START.md#english) · [Give feedback](https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/issues/new?title=%5BRoy%20Assist%5D%20) · [Research](https://github.com/ShigemoriYuuya/roy-finger-tracking-research) · [Build and test](BUILD-PREVIEW.md)
+
+For users whose little or ring finger stays open during a comfortable grip. We welcome reports of better, unchanged or worse tracking, including changes you noticed with recent SteamVR builds. This experimental driver changes live finger poses. Extra correction and optional recording start off. Keep the stable install intact.
+
+---
+
+## The instructions below cover stable 1.0.3 only. Use the preview guide above for this branch.
+
 [日本語版 README はこちら](README.ja.md)
 
 > [!WARNING]

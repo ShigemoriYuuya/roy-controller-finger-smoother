@@ -410,7 +410,11 @@ public static class ConfigStorage
     private static bool s_sessionBackupDone;
 
     public static string ConfigDirectory =>
+#if ROY_PREVIEW
+        PreviewOptions.Settings;
+#else
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "RoyFingerSmoother");
+#endif
 
     public static string ConfigPath => Path.Combine(ConfigDirectory, "config.json");
 
@@ -432,6 +436,11 @@ public static class ConfigStorage
             string json;
             try
             {
+#if ROY_OWNER_PREVIEW
+                // An editor may replace the file between protected-mode retries.
+                if (!PreviewOptions.SafeDirectory() || !PreviewOptions.SafeFiles())
+                    throw new IOException("Unsafe owner settings path.");
+#endif
                 // FileShare.ReadWrite | Delete: still readable while a scanner or backup tool holds a write handle.
                 using var stream = new FileStream(ConfigPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 using var reader = new StreamReader(stream);
@@ -439,6 +448,10 @@ public static class ConfigStorage
             }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
+#if ROY_OWNER_PREVIEW
+                if (!PreviewOptions.Isolated || readFailures != 0 || parseFailures != 0 || WritesBlocked)
+                    return new ConfigLoadResult(ConfigLoadStatus.Unreadable, CreateDefault(), null, MaskPaths(ex.Message));
+#endif
                 return new ConfigLoadResult(ConfigLoadStatus.NotFound, CreateDefault(), null, null);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -458,7 +471,11 @@ public static class ConfigStorage
             string? parseError = null;
             try
             {
-                model = JsonSerializer.Deserialize<ConfigJsonModel>(json, JsonOptions);
+#if ROY_OWNER_PREVIEW && !ROY_OWNER_DEMO_ONLY
+                if (!PreviewOptions.Isolated) model = PreviewImport.Validate(json);
+                else
+#endif
+                    model = JsonSerializer.Deserialize<ConfigJsonModel>(json, JsonOptions);
                 if (model == null) parseError = "The file contains null.";
             }
             catch (Exception ex) when (ex is JsonException or NotSupportedException)
@@ -579,16 +596,26 @@ public static class ConfigStorage
         }
 
         model.SchemaVersion = CurrentSchemaVersion;
+#if ROY_OWNER_PREVIEW
+        string tmpPath = ConfigPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        const FileMode createMode = FileMode.CreateNew;
+#else
         string tmpPath = ConfigPath + ".tmp";
+        const FileMode createMode = FileMode.Create;
+#endif
         const int maxAttempts = 5;
         for (int attempt = 1; attempt <= maxAttempts; attempt++)
         {
             try
             {
                 Directory.CreateDirectory(ConfigDirectory);
+#if ROY_OWNER_PREVIEW
+                if (!PreviewOptions.SafeDirectory() || !PreviewOptions.SafeFiles())
+                    throw new IOException("Unsafe owner settings path.");
+#endif
                 BackupOncePerSession();
                 string json = JsonSerializer.Serialize(model, JsonOptions);
-                using (var stream = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                using (var stream = new FileStream(tmpPath, createMode, FileAccess.Write, FileShare.None))
                 using (var writer = new StreamWriter(stream))
                 {
                     writer.Write(json);
@@ -675,6 +702,9 @@ public static class ConfigStorage
             lock (LogLock)
             {
                 Directory.CreateDirectory(ConfigDirectory);
+#if ROY_OWNER_PREVIEW
+                if (!PreviewOptions.SafeDirectory() || !PreviewOptions.SafeFiles()) return;
+#endif
                 var info = new FileInfo(LogPath);
                 if (info.Exists && info.Length > MaxLogBytes)
                 {

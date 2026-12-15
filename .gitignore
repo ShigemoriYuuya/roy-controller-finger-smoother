@@ -5,3 +5,8 @@ gui/obj/
 *.suo
 .vs/
 dist/
+
+# Independent preview build/test outputs; never source or distribution inputs
+/out/
+**/bin/
+**/obj/

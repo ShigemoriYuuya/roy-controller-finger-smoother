@@ -13,6 +13,13 @@ Their license texts are reproduced below as required.
 
 "Steam", "SteamVR", "Steam Frame" and "Valve" are trademarks of Valve Corporation. This project is not affiliated with or endorsed by Valve Corporation.
 
+## Roy Assist preview
+
+The Windows preview includes the driver and self-contained GUI. SteamVR is installed separately.
+
+- Roy Assist code, B2 and the standard reference are adapted from [Roy Finger Tracking Research](https://github.com/ShigemoriYuuya/roy-finger-tracking-research) and subsequent project work. Original software and constants: MIT, Copyright (c) 2026 ShigetaMorio, as in the accompanying LICENSE. Changes include isolated transport, WPF integration and a separate observer. Source tests use synthetic vectors under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/legalcode). See the [research licensing guide](https://github.com/ShigemoriYuuya/roy-finger-tracking-research/blob/main/LICENSING.md) for the separate terms on research prose and tables.
+- The preview package includes the Microsoft .NET and Windows Desktop runtime components. Keep their licenses and third-party notices supplied with that package, including the runtime-licenses directory and DOTNET notice files. These notices are distinct from the project's MIT license.
+
 ---
 
 ## OpenVR SDK

@@ -1,5 +1,17 @@
 # Roy Controller Finger Smoother
 
+## Roy Assist 1.1.0-preview.1 · Windows x64
+
+[プレビュー版を入手](https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/releases/tag/preview-1.1.0-1) · [導入と復旧](release/START.md) · [感想を送る](https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/issues/new?title=%5BRoy%20Assist%5D%20) · [研究](https://github.com/ShigemoriYuuya/roy-finger-tracking-research)
+
+普通に握ると小指や薬指が伸びたままになる方向けの実験版です。最近の SteamVR で変化を感じた方も、変わらなかった方も、ぜひ感想をお聞かせください。追加補正と任意の研究記録は初期状態で OFF です。実機入力が変わります。通常版に上書きしないでください。
+
+[開発・検証](BUILD-PREVIEW.md)
+
+---
+
+## 以下は安定版 1.0.3 の説明です。プレビューの導入には使わないでください。
+
 [English README](README.md)
 
 > [!WARNING]

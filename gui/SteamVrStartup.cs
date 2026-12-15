@@ -15,7 +15,15 @@ namespace FingerSmootherGui;
 /// </summary>
 public static class SteamVrStartup
 {
+#if ROY_OWNER_PREVIEW
+    public const string AppKey = "royfingersmoother.publicpreview.gui";
+    private const string LaunchArgs = "--preview-device --minimized";
+    private const string DisplayName = "Roy Finger Smoother (Preview)";
+#else
     public const string AppKey = "royfingersmoother.gui";
+    private const string LaunchArgs = "--minimized";
+    private const string DisplayName = "Roy Controller Finger Smoother";
+#endif
 
     private const int VRApplication_Utility = 4;
     private const int VRApplicationError_InvalidManifest = 107;
@@ -424,7 +432,7 @@ public static class SteamVrStartup
                         ["app_key"] = AppKey,
                         ["launch_type"] = "binary",
                         ["binary_path_windows"] = exePath,
-                        ["arguments"] = "--minimized",
+                        ["arguments"] = LaunchArgs,
                         // ダッシュボードオーバーレイ扱いにすると、SteamVR 設定の
                         // 「起動時に開くオーバーレイアプリ」一覧に表示され、自動起動の対象になる
                         ["is_dashboard_overlay"] = true,
@@ -432,12 +440,12 @@ public static class SteamVrStartup
                         {
                             ["en_us"] = new JsonObject
                             {
-                                ["name"] = "Roy Controller Finger Smoother",
+                                ["name"] = DisplayName,
                                 ["description"] = "Finger tracking smoothing for Steam Frame controllers (Roy)"
                             },
                             ["ja_jp"] = new JsonObject
                             {
-                                ["name"] = "Roy Controller Finger Smoother",
+                                ["name"] = DisplayName,
                                 ["description"] = "Steam Frame コントローラー（Roy）の指トラッキング補正"
                             }
                         }

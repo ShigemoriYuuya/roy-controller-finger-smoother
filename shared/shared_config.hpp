@@ -4,7 +4,13 @@
 #pragma once
 #include <cstdint>
 
+#ifdef ROY_SMOOTHER_OWNER
+constexpr wchar_t kSharedMemoryName[] = L"Local\\RoyFingerSmootherPublicPreviewConfigV1";
+#elif defined(_WIN32) && defined(ROY_SMOOTHER_PREVIEW)
+constexpr wchar_t kSharedMemoryName[] = L"Local\\RoyFingerSmootherPreviewConfigV1";
+#else
 constexpr wchar_t kSharedMemoryName[] = L"Local\\RoyFingerSmootherConfigV1";
+#endif
 constexpr uint32_t kSharedMagic = 0x46534D31;  // "FSM1"
 
 #pragma pack(push, 4)

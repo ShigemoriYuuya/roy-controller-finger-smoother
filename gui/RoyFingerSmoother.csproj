@@ -17,6 +17,39 @@
     <Version>1.0.3</Version>
     <Deterministic>true</Deterministic>
   </PropertyGroup>
+  <!-- The default project, installer and stable CI remain .NET 8. -->
+  <PropertyGroup Condition="'$(RoyPreview)' == 'true'">
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <DefineConstants>$(DefineConstants);ROY_PREVIEW</DefineConstants>
+    <AssemblyName>RoyFingerSmootherPreview</AssemblyName>
+    <Product>Roy Controller Finger Smoother • Experimental Preview</Product>
+    <AssemblyTitle>Roy Finger Smoother Preview</AssemblyTitle>
+    <Version>1.0.3-preview.1</Version>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RoyPreview)' == 'true' and '$(RoyOwnerPreview)' == 'true'">
+    <DefineConstants>$(DefineConstants);ROY_OWNER_PREVIEW</DefineConstants>
+    <AssemblyName>RoyFingerSmootherOwner3</AssemblyName>
+    <Product>Roy Controller Finger Smoother • Owner Preview</Product>
+    <AssemblyTitle>Roy Finger Smoother Owner Preview</AssemblyTitle>
+    <Version>1.0.3-owner.3</Version>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RoyOwnerDemoOnly)' == 'true'">
+    <DefineConstants>$(DefineConstants);ROY_OWNER_DEMO_ONLY</DefineConstants>
+  </PropertyGroup>
+  <Target Name="RequireOwnerDemo" BeforeTargets="PrepareForBuild"
+          Condition="'$(RoyOwnerDemoOnly)' == 'true' and '$(RoyOwnerPreview)' != 'true'">
+    <Error Text="Demo-only requires both RoyOwnerPreview and RoyPreview." />
+  </Target>
+  <Target Name="RequirePreview" BeforeTargets="PrepareForBuild"
+          Condition="'$(RoyOwnerPreview)' == 'true' and '$(RoyPreview)' != 'true'">
+    <Error Text="Set both RoyPreview=true and RoyOwnerPreview=true for an owner build." />
+  </Target>
+  <ItemGroup Condition="'$(RoyPreview)' == 'true'">
+    <Compile Remove="SteamVrStartup.cs" Condition="'$(RoyOwnerPreview)' != 'true' or '$(RoyOwnerDemoOnly)' == 'true'" />
+    <ProjectReference Include="../preview/Assist.Core/RoyAssist.Core.csproj" />
+    <ProjectReference Include="../preview/Assist.Ipc/RoyAssist.Ipc.csproj" />
+    <ProjectReference Include="../preview/Research/Research.csproj" />
+  </ItemGroup>
   <!-- Release binaries must not embed local paths (PDB path etc.) -->
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <DebugType>none</DebugType>
