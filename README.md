@@ -1,10 +1,20 @@
 # Roy Controller Finger Smoother
 
-## Roy Assist 1.1.0-preview.1 · Windows x64
+## Roy Assist development has ended
 
-[Get preview](https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/releases/tag/preview-1.1.0-1) · [Setup and rollback](release/START.md#english) · [Give feedback](https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/issues/new?title=%5BRoy%20Assist%5D%20) · [Research](https://github.com/ShigemoriYuuya/roy-finger-tracking-research) · [Build and test](BUILD-PREVIEW.md)
+December 16, 2026
 
-For users whose little or ring finger stays open during a comfortable grip. We welcome reports of better, unchanged or worse tracking, including changes you noticed with recent SteamVR builds. This experimental driver changes live finger poses. Extra correction and optional recording start off. Keep the stable install intact.
+[Valve’s SteamOS 0.5.12 Beta for Steam Frame notes](https://store.steampowered.com/news/app/4165890/view/687524885344290655) describe a controller firmware update to the adaptive filter for capacitive finger tracking. It makes better use of the available motion range and addresses some cases where a finger would stop just short of opening or closing fully.
+
+Stock tracking already worked well for me. After this update, I was struck by how closely the virtual fingers followed my movements. Results may vary with hand size and grip. In my own setup, I no longer see a need for extra little-finger correction, so I’m ending Roy Assist development and testing.
+
+**I’ll focus on [Roy Controller Finger Smoother](https://github.com/ShigemoriYuuya/roy-controller-finger-smoother) and continue improving jitter reduction and usability.** [v1.0.3](https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/releases/tag/v1.0.3) remains the current stable release.
+
+Thank you to everyone who took an interest. The code and research notes will remain available for reference.
+
+### Returning to stable
+
+This preview is archived. Please avoid new installations. Disable preview auto-start and quit Roy Assist, VRChat and SteamVR. Follow the [rollback guide](https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/blob/preview-1.1.0-1/release/START.md#english) and run .\Switch.ps1 Restore in the original extracted folder **before deleting it**. Restore the previous stable auto-start preference after verification. The local-recovery folder is specific to your installation. Downloading the ZIP again cannot recreate it.
 
 ---
 

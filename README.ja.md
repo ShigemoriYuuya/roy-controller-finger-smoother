@@ -1,12 +1,26 @@
 # Roy Controller Finger Smoother
 
-## Roy Assist 1.1.0-preview.1 · Windows x64
+## Roy Assist（小指・薬指の補正）の開発を終了します
 
-[プレビュー版を入手](https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/releases/tag/preview-1.1.0-1) · [導入と復旧](release/START.md) · [感想を送る](https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/issues/new?title=%5BRoy%20Assist%5D%20) · [研究](https://github.com/ShigemoriYuuya/roy-finger-tracking-research)
+2026年12月16日
 
-普通に握ると小指や薬指が伸びたままになる方向けの実験版です。最近の SteamVR で変化を感じた方も、変わらなかった方も、ぜひ感想をお聞かせください。追加補正と任意の研究記録は初期状態で OFF です。実機入力が変わります。通常版に上書きしないでください。
+[Valve の SteamOS 0.5.12 Beta for Steam Frame 更新情報](https://store.steampowered.com/news/app/4165890/view/687524885344290655)によると、コントローラーのファームウェアで、静電容量センサーの信号を処理するフィルターが改善されました。指の可動域をより広く使えるようになり、開ききる直前や閉じきる直前で指の姿勢が止まってしまうケースが減りました。
 
-[開発・検証](BUILD-PREVIEW.md)
+もともと私の環境では純正のトラッキングに大きな不満はありませんでしたが、今回の更新後は、指の動きを驚くほど正確に拾ってくれると感じました。手の大きさや握り方による違いはあると思いますが、私自身は小指の追加補正を続ける必要を感じなくなりました。ここで Roy Assist の開発とテスター募集を終了します。
+
+**今後は [Roy Controller Finger Smoother](https://github.com/ShigemoriYuuya/roy-controller-finger-smoother) に絞り、指の細かな揺れを抑える機能や使い勝手を引き続き改善します。** 現行の安定版は [v1.0.3](https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/releases/tag/v1.0.3) です。
+
+研究や試作に関心を寄せてくださった皆さん、ありがとうございました。これまでのコードと研究記録は、今後の参考にできるよう残します。
+
+### プレビュー版をお使いの方へ
+
+新規導入はお勧めしません。すでに切り替えた方は、**展開先を削除する前に** [通常版に戻す手順](https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/blob/preview-1.1.0-1/release/START.md#通常版に戻す) に従ってください。試験版の自動起動を解除し、Roy Assist・VRChat・SteamVR を終了して、切り替えに使った元のフォルダーで下記を実行します。
+
+~~~powershell
+.\Switch.ps1 Restore
+~~~
+
+復旧の確認後、通常版の自動起動を以前の設定に戻してください。復旧に必要な local-recovery は元の環境専用です。ZIP を再ダウンロードしても再作成されません。
 
 ---
 

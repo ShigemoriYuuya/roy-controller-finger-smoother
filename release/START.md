@@ -1,6 +1,6 @@
 # Roy Assist 1.1.0-preview.1 | Windows x64
 
-[English below](#english) · [感想・不具合 / Feedback](https://github.com/ShigemoriYuuya/roy-controller-finger-smoother/issues/new?title=%5BRoy%20Assist%20preview%5D%20) · [研究 / Research](https://github.com/ShigemoriYuuya/roy-finger-tracking-research)
+**開発終了・新規導入非推奨**　[通常版に戻す](#通常版に戻す) · **Archived** · [Rollback in step 5](#english)
 
 ## 初めに
 
